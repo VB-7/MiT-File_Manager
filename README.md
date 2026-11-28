@@ -77,6 +77,84 @@ Operasi file otomatis meminta izin sebelum jalan (sudah granted = lanjut tanpa d
 
 ## Riwayat versi
 
+- **v34** — sinkron kode dengan klaim v32/v33 + perubahan baru. `Call*` mendarat di kode untuk 9 tool (Audio v25, Compress v23, Core v23, Image v26, Layout v24, Sheet v25, Style v25, Task v25, Video v25). Base v27→v28: blok waktu baru `GetTimeUnits`/`ConvertTime`/`GetSystemTime` + helper merah baru `TimeUnit` (alias Indonesia/Inggris/singkat, tak dikenal = -1). File v28→v29: event `GotFileSize` 6-param (`success` pertama + `message` terakhir). Webview v10→v11: `RequestSslCertificate` ganti `GetSslCertificate`, long-click async, guard tolak error SSL ke-2, deskripsi `GotCertificate`/`FileAccess`. AdBlock v11→v12: `refreshType` LinkedHashSet, `matchRule` potong-`# Fv7 Tools Manager
+
+Ekstensi App Inventor (`.aix`) — **16 komponen dalam 1 paket** (`com.fv7.tools`) untuk membangun aplikasi file manager, downloader, pemutar media, UI dinamis, penjadwal, dan notifikasi — semuanya bekerja dengan **sistem id** sehingga banyak pekerjaan bisa jalan bareng tanpa tabrakan.
+
+**Unduh file `.aix` terbaru:** halaman [Releases](https://github.com/VB-7/MiT-File_Manager/releases) — buka rilis paling atas, link download ada di paling atas deskripsi rilis (file dilampirkan di chat rilis bila tersedia).
+
+## Daftar isi
+
+- [Perkenalan](#perkenalan)
+- [Cara pasang](#cara-pasang)
+- [Aturan main blok](#aturan-main-blok)
+- [Sistem id](#sistem-id)
+- [Izin Android](#izin-android)
+- [Riwayat versi](#riwayat-versi)
+- [Tools_AdBlock](#tools-adblock)
+- [Tools_Audio](#tools-audio)
+- [Tools_Base](#tools-base)
+- [Tools_Compress](#tools-compress)
+- [Tools_Core](#tools-core)
+- [Tools_Downloader](#tools-downloader)
+- [Tools_File](#tools-file)
+- [Tools_Image](#tools-image)
+- [Tools_Layout](#tools-layout)
+- [Tools_Pdf](#tools-pdf)
+- [Tools_PdfView](#tools-pdfview)
+- [Tools_Sheet](#tools-sheet)
+- [Tools_Style](#tools-style)
+- [Tools_Task](#tools-task)
+- [Tools_Video](#tools-video)
+- [Tools_Webview](#tools-webview)
+
+## Perkenalan
+
+### Projek apa ini?
+
+Fv7 Tools Manager adalah kumpulan 16 ekstensi App Inventor yang saling terhubung: File, Downloader, Compress (ZIP), Audio, Video, Image, Core (komponen dinamis), Layout, Style, Sheet (bottom-sheet + toast + notifikasi), Task (penjadwal + alarm), Base (fondasi utilitas + id), Webview (browser ber-id), AdBlock (mesin filter global), Pdf (baca/render PDF), dan PdfView (penampil PDF ber-id). Satu file `.aix`, satu paket, satu sistem id.
+
+### Untuk apa?
+
+Untuk membuat aplikasi seperti file manager, pengunduh, galeri audio/video, toko tema/UI dinamis, pengingat/penjadwal — tanpa menulis kode Java. Contoh alur: `CallMakeDirectory` → `CallDownload(url, ...) → event DownloadFinished`.
+
+### Kelebihan
+
+- **Bisa jalan bareng (paralel ber-id):** tiap download/audio/video/gambar/tugas punya id angka sendiri; semua list id **urut pembuatan** (index 1 = pertama dibuat), jadi tidak nyasar saat dipakai dengan blok bawaan MIT.
+- **Aturan blok konsisten:** `Is*` = boolean (colok ke `if`), `Call*` = kerja async, hasil selalu lewat event, `Set*` = aksi tanpa feedback/return.
+- **Izin diurus blok:** operasi storage otomatis minta izin sendiri (Android 11+ dibukakan layar *Akses semua file*); blok pintar `CallEnsurePermission`/`CallEnsureStoragePermission` + 10 Helper `Permission...` tinggal colok.
+- **Tiap event ada fallback polling:** `GetLast*`, `IsBusy`, `Get*Status/Result/Progress` — bila event terlewat, status tetap bisa dibaca.
+- **Satu pintu download:** `CallDownload` menerima `http(s)`, `data:` URL (base64), `content:` URI, dan `file:`/path lokal; nama file bisa ditebak otomatis (`CallGuessFileName`).
+- **Butuh Android 5.0 (API 21) ke atas.**
+
+### Catatan pembuat
+
+Semua ekstensi Tools di sini saya buat berdasarkan pengalaman dan kebutuhan saya sendiri, sehingga mungkin tidak sepenuhnya sesuai dengan kebutuhan atau harapan siapa pun yang memakainya. Saran dan kritik sangat diterima agar proyek ini bisa berkembang jauh lebih baik.
+
+## Cara pasang
+
+1. Unduh `.aix` dari halaman rilis (link di deskripsi rilis).
+2. Di App Inventor: menu **Extension → Import extension → pilih file `.aix`** (atau import via URL mentah GitHub).
+3. Seret komponen yang dibutuhkan ke Screen (mis. `Tools_File`, `Tools_Downloader`).
+4. Pasang event `...Finished` untuk tiap `Call*` agar tahu hasilnya (success + message).
+
+## Aturan main blok
+
+- **`Is...`** → kembali **boolean**, langsung colok ke `if`. Contoh: `IsFileOrDirectoryExists`, `IsAllFilesAccessGranted`.
+- **`Call...`** → **tanpa return** (void). Hasilnya keluar lewat **event** (`...Finished`, `GotText`, ...). Contoh: `CallDownload` → `DownloadFinished(id, success, savePath, fileName, message)`.
+- **`Set...`** → aksi, **tanpa feedback dan tanpa return**. Contoh: `SetCancelDownload`, `SetShowToast`.
+- **`Get...`** → baca langsung (return), untuk polling/status. **`Remove.../Delete...`** → lepas/bersihkan id.
+- Tiap kegagalan juga tercatat di `ErrorOccurred` + bisa dibaca via `LastError(...)` / `GetLastErrorMessage()`.
+
+## Sistem id
+
+Buat id unik via `Tools_Base.CreateUniqueId` atau `CreateDownloadId`/`CreateImageId`/`CreateAudioId`/`CreateVideoId`/`CreateLayoutId`/`CreateSheetId`/`CreateTaskId` (atau per tipe lain). Id 0/-1 = tidak valid. Daftar id (`Get...Ids`) selalu **urut pembuatan**. Id yang masih dipakai operasi lain ditolak (`false` + pesan) — batalkan dulu via `SetCancel...`/`Remove...Id`.
+
+## Izin Android
+
+Operasi file otomatis meminta izin sebelum jalan (sudah granted = lanjut tanpa dialog). Android 11+ (API 30+): tulis storage bersama butuh **Akses semua file** — blok `OpenAllFilesAccessSettings` membuka layarnya, cek via `IsAllFilesAccessGranted`. Izin lain (kamera, mikrofon, notifikasi, media, lokasi) dicek/diminta via `IsPermissionGranted` / `CallEnsurePermission` / `CallEnsureStoragePermission`, atau colok Helper `Permission...` (tanpa ketik string). Hasil izin lewat event `GotPermission(success, permission, message)`.
+
+, cache LRU 1500, deskripsi `IsAdBlocked`. BREAKING: `GotFileSize` 4-param → 6-param; `GetSslCertificate` → `RequestSslCertificate`; proyek lama pakai nama `Call*` harus pasang ulang.
 - **v33** — komponen baru `Tools_Pdf` v1 + `Tools_PdfView` v1 (16 komponen total): baca teks per halaman/seluruhnya + judul/penulis/ukuran halaman + render halaman jadi PNG/JPG (`RenderScale` 25–800%, sisi maks 4096, parser murni-Java tanpa library); viewer ber-id `CreatePdfView(container, id)` (di Screen = mandiri, di arrangement = mengikuti wadah), swipe + `NextPage/PrevPage/GoToPage`, `SetZoom/SetZoomEnabled`, event opsional `PdfViewCreated/PdfOpened/PageChanged/PdfViewClosed`. Rombak salin/pindah (File v27→v28): `CopyOrMovedFile(FromPath,ToPath,IsMoved,AskIfDuplicate)` (To fleksibel: folder = nama ikut asal, path file = rename) + `CopyOrMovedBatchFiles(FromPaths,ToFolder,IsMoved,AskIfDuplicate)` (satu folder, antrean sekuensial 1..N, dialog duplikat English Yes=timpa/No=rename/Cancel + "Apply to all files"); 6 event per-file baru (Started/ProgressChanged live/Finished + Index). Ukuran file: `FileSize` ganti `GetFileSize(path,unit)` (sync, tanpa Auto) + `RequestFileSize(path,unit/"Auto")` + event `GotFileSize(path,fileName,size,unit)`; helper merah baru `SizeUnit` (B..YB, 1024); Base v26→v27 (`GetSizeUnits`, `ConvertFileSize`). Torrent otomatis (Downloader v25→v26): magnet:/tautan .torrent langsung unduh isi (tanpa blok baru). Helper pdf (`FileCategory` Pdf + properti `TypePdf`; document tetap mencakup pdf). Webview v9→v10 + AdBlock v10→v11: mesin AdBlock statik penuh, Webview delegasi (57 blok + 7 event AdBlock di Webview). BREAKING: proyek lama pakai `CopyOrMoveFile/CopyFile/MoveFile/CopyList/MoveList`, 9 event batch lama (`CopyOrMove*/CopyBatch*/MoveBatch*`), dan `FileSize` lama harus pasang ulang.
 - **v32** — hapus total awalan `Call` di SEMUA 14 tools (File v26→v27, Webview v7→v8, Video v24→v25, Audio v24→v25, Image v25→v26, AdBlock v8→v9, Base v25→v26, Downloader v24→v25, Compress v22→v23, Core v22→v23, Layout v23→v24, Sheet v24→v25, Style v24→v25, Task v24→v25): `Download`, `PlayAudio`, `Unzip`, `ShowToast`, `ScheduleAlarm`, `CreateDynamicButton`, `AnimateFade`, `MakeDirectory`, `SaveFile`, `ReadText`, `RequestPermission`, `RefreshAdBlock`, dsb (60+ blok; pengecualian tabrakan di Webview jadi `LoadHtmlById`/`EvaluateJavascriptById`). BREAKING terbesar: proyek lama pakai nama `Call*` harus pasang ulang semua. Plug-and-play AdBlock (AdBlock v9→v10, Webview v8→v9): cukup SET `BlockAds` di bawah `CreateWebview` — data kosong = otomatis unduh semua penyedia untuk semua tipe (Host/Rules/White/Cosmetic, interval Auto); tiap tipe bisa pilih `Semua` (27 sumber sekaligus) atau 1 penyedia; interval opsional; event `Got*`/`AdBlockUpdated` opsional; pencegat tap-link + request tetap otomatis (hormat whitelist).
 - **v31** — rapikan nama blok (File v25→v26, Webview v6→v7, Video v23→v24, Audio v23→v24, Image v24→v25, AdBlock v7→v8, Base v24→v25): keluarga salin/pindah lepas awalan `Call` (`CopyOrMoveFile`, `CopyFile`, `MoveFile`, `CopyList`/`MoveList` void — terbaca "call [Tools_File1] CopyFile", tanpa "evaluate but ignore result"); 7 cek boolean jadi `Is*` (Webview `CanGoBack/CanGoForward/CanGoBackOrForward`→`IsGoBackAvailable/IsGoForwardAvailable/IsGoBackOrForwardAvailable`, Video `GetVideoLooping`→`IsVideoLooping`, Audio `GetAudioLooping`→`IsAudioLooping`, Image `GetSliderFit`→`IsSliderFit`, AdBlock `HasAdBlock`→`IsAdBlockAvailable`); teks whatsnew Base disesuaikan. BREAKING: proyek lama pakai 12 nama lama harus pasang ulang.

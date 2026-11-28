@@ -8,6 +8,7 @@ import android.graphics.Bitmap;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Message;
 import android.view.View;
 import android.view.ViewGroup;
@@ -43,6 +44,7 @@ import android.graphics.drawable.Icon;
 import android.net.http.SslCertificate;
 import android.os.Environment;
 import android.os.Handler;
+import android.os.Looper;
 import android.os.Vibrator;
 import android.util.Base64;
 import android.view.GestureDetector;
@@ -87,7 +89,7 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 10,
+    version = 11,
     description = "Tools_Webview: webview ber-id ala Sunny Gupta v13 (blueprint "
         + "dicuri + disempurnakan, bukan fork). ID NUMBER dua arah (masuk/keluar "
         + "number, tanpa +0), simpan URUT PEMBUATAN + Current/Previous/First/"
@@ -355,16 +357,54 @@ public class Tools_Webview extends AndroidNonvisibleComponent
           }
           String second = "";
           if (type == 8) {
+            // SRC_IMAGE_ANCHOR: url simpul TIDAK ada di HitTestResult.
+            // requestFocusNodeHref mengisi Message secara ASINKRON lewat
+            // WebView, jadi url dibaca di handleMessage (bukan tepat sesudah call).
             try {
-              Message m = new Handler().obtainMessage();
-              vw.requestFocusNodeHref(m);
-              Object u = m.getData().get("url");
-              if (u != null) {
-                second = u.toString();
-              }
+              final WebView fvw = vw;
+              final int fid = id;
+              final String fitem = item;
+              final int ftype = type;
+              final boolean fvib = vibrationOn;
+              Handler h = new Handler(Looper.getMainLooper(),
+                  new Handler.Callback() {
+                    public boolean handleMessage(Message msg) {
+                      String u2 = "";
+                      try {
+                        Bundle d = msg == null ? null : msg.getData();
+                        if (d != null) {
+                          String s = d.getString("url");
+                          if (s != null) {
+                            u2 = s;
+                          }
+                        }
+                      } catch (Exception e) {
+                        u2 = "";
+                      }
+                      if (fvib) {
+                        try {
+                          Vibrator vb = (Vibrator) context.getSystemService(
+                              Context.VIBRATOR_SERVICE);
+                          if (vb != null) {
+                            vb.vibrate(50);
+                          }
+                        } catch (Exception e) {
+                          // abaikan
+                        }
+                      }
+                      try {
+                        LongClicked(fid, fitem, u2, ftype);
+                      } catch (Exception e) {
+                        // abaikan
+                      }
+                      return true;
+                    }
+                  });
+              fvw.requestFocusNodeHref(h.obtainMessage());
             } catch (Exception e) {
-              second = "";
+              // abaikan
             }
+            return false;
           }
           if (vibrationOn) {
             try {
@@ -1223,6 +1263,11 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       int wid = holderId(view);
       Holder h = holderOf(wid);
       if (h != null) {
+        if (h.sslHandler != null) {
+          Shared.err(Tools_Webview.this, "Webview", wid,
+              "SSL bertumpuk: jawab ProceedSslError dulu");
+          return;
+        }
         h.sslHandler = handler;
       }
       int code = 0;
@@ -4498,7 +4543,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "CALL: baca sertifikat SSL halaman CURRENT. "
       + "Hasil via GotCertificate(isSecure, issuedBy, issuedTo, validTill).")
-  public void GetSslCertificate() {
+  public void RequestSslCertificate() {
     final WebView w = curView();
     if (w == null) {
       Shared.err(this, "Webview", 0, "tidak ada current (SetWebView dulu)");
@@ -4878,7 +4923,8 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleProperty(description = "SET: akses file lokal CURRENT (4 flag "
-      + "sekaligus).", category = PropertyCategory.BEHAVIOR)
+      + "sekaligus, termasuk universal-access file:// ke http(s) — aktifkan "
+      + "hanya bila perlu).", category = PropertyCategory.BEHAVIOR)
   public void FileAccess(final boolean allow) {
     final WebView w = curView();
     if (w == null) {
@@ -5594,7 +5640,8 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleEvent(description = "Sertifikat CURRENT: aman + penerbit + untuk + "
-      + "berlaku-sampai.")
+      + "berlaku-sampai. isSecure=false = tidak ada sertifikat terdeteksi "
+      + "(bukan vonis insecure).")
   public void GotCertificate(boolean isSecure, String issuedBy,
       String issuedTo, String validTill) {
     Shared.fire(this, "GotCertificate", Boolean.valueOf(isSecure),

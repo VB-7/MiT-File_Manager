@@ -20,6 +20,7 @@ import com.google.appinventor.components.runtime.util.YailList;
 import com.google.appinventor.components.runtime.util.JsonUtil;
 
 import com.fv7.tools.helpers.SizeUnit;
+import com.fv7.tools.helpers.TimeUnit;
 
 import java.net.URLDecoder;
 import java.net.URLEncoder;
@@ -27,7 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 @DesignerComponent(
-    version = 27,
+    version = 28,
     description = "Fondasi Tools: id pool global + util Tag untuk id komponen "
         + "LUAR (auto-konversi teks angka: \"5\" = 5) + util dasar (JSON, URI, "
         + "waktu, byte, mime). Butuh id? CreateUniqueId (global, reservasi "
@@ -587,6 +588,42 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     return Shared.convertSizeValue(value, fi, ti);
   }
 
+  @SimpleFunction(description = "Daftar satuan waktu yang diterima blok waktu "
+      + "(urut kecil-besar: Millisecond..Year). Colok ke Spinner.Elements untuk UI converter.")
+  public YailList GetTimeUnits() {
+    ArrayList<String> l = new ArrayList<String>();
+    for (int i = 0; i < Shared.TIME_UNITS.length; i = i + 1) {
+      l.add(Shared.TIME_UNITS[i]);
+    }
+    return YailList.makeList(l);
+  }
+
+  @SimpleFunction(description = "Konversi waktu antar satuan (durasi TETAP, "
+      + "bukan kalender Gregorian: Month selalu = 30 hari, Year selalu = 365 hari). "
+      + "Cth: ConvertTime(Millisecond, Second, 1000) = 1. "
+      + "Basis: 1000ms=1detik, 60detik=1menit, 60menit=1jam, 24jam=1hari, "
+      + "30hari=1bulan, 365hari=1tahun. Terima alias Indonesia "
+      + "(milidetik/detik/menit/jam/hari/bulan/tahun, ms/dtk/mnt/bln/thn) "
+      + "atau Inggris/singkat. Satuan tak dikenal = -1. Langsung number, tanpa event.")
+  public double ConvertTime(
+      @Options(TimeUnit.class) String fromUnit,
+      @Options(TimeUnit.class) String toUnit,
+      double value) {
+    int fi = Shared.timeUnitIndex(fromUnit);
+    int ti = Shared.timeUnitIndex(toUnit);
+    if (fi < 0 || ti < 0) {
+      return -1;
+    }
+    return Shared.convertTimeValue(value, fi, ti);
+  }
+
+  @SimpleFunction(description = "Waktu sistem sekarang (millis epoch, 13 digit). "
+      + "Langsung number, tanpa event. Cth: Time_Now = GetSystemTime (= millis); "
+      + "selisih = GetSystemTime - awal lalu ConvertTime(Millisecond, Second, selisih).")
+  public long GetSystemTime() {
+    return System.currentTimeMillis();
+  }
+
   @SimpleFunction(description = "Tebak mime dari nama file/ekstensi. Tidak perlu file-nya ada.")
   public String GetMimeType(String fileName) {
     return Shared.mimeFor(fileName);
@@ -595,7 +632,7 @@ public class Tools_Base extends AndroidNonvisibleComponent {
   @SimpleFunction(description = "Versi paket Tools (sama untuk semua Tools_* dalam satu .aix: "
       + "wajib SAMA semua per rilis; beda = bug kemasan).")
   public int ToolsVersion() {
-    return 23;
+    return 33;
   }
 
   @SimpleFunction(description = "Catatan update paket Tools (dibaca lewat blok, "

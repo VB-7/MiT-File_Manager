@@ -29,7 +29,7 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 23,
+    version = 24,
     description = "Tools_Layout: bikin layout dinamis ber-id (Vertical, "
         + "Horizontal, VerticalScroll, HorizontalScroll) di dalam layout yang "
         + "sudah ada atau buatan Tools_Core/Tools_Layout. Id dikelola "
@@ -246,7 +246,7 @@ public class Tools_Layout extends AndroidNonvisibleComponent
       + "dalam layout induk. width/height angka MIT (-2 isi, -1 otomatis, "
       + "positif pixel); visible false = GONE. Sukses menembak LayoutCreated; "
       + "gagal via ErrorOccurred.")
-  public void CallCreateVerticalLayout(AndroidViewComponent container, int id,
+  public void CreateVerticalLayout(AndroidViewComponent container, int id,
       int width, int height, boolean visible, int backgroundColor) {
     make(container, id, "VerticalArrangement", width, height, visible,
         backgroundColor);
@@ -256,7 +256,7 @@ public class Tools_Layout extends AndroidNonvisibleComponent
       + "dalam layout induk. width/height angka MIT (-2 isi, -1 otomatis, "
       + "positif pixel); visible false = GONE. Sukses menembak LayoutCreated; "
       + "gagal via ErrorOccurred.")
-  public void CallCreateHorizontalLayout(AndroidViewComponent container, int id,
+  public void CreateHorizontalLayout(AndroidViewComponent container, int id,
       int width, int height, boolean visible, int backgroundColor) {
     make(container, id, "HorizontalArrangement", width, height, visible,
         backgroundColor);
@@ -266,7 +266,7 @@ public class Tools_Layout extends AndroidNonvisibleComponent
       + "ber-id (bisa scroll atas-bawah) di dalam layout induk. width/height "
       + "angka MIT; visible false = GONE. Sukses menembak LayoutCreated; gagal "
       + "via ErrorOccurred.")
-  public void CallCreateVerticalScrollLayout(AndroidViewComponent container,
+  public void CreateVerticalScrollLayout(AndroidViewComponent container,
       int id, int width, int height, boolean visible, int backgroundColor) {
     make(container, id, "VerticalScrollArrangement", width, height, visible,
         backgroundColor);
@@ -276,7 +276,7 @@ public class Tools_Layout extends AndroidNonvisibleComponent
       + "ber-id (bisa scroll kiri-kanan) di dalam layout induk. width/height "
       + "angka MIT; visible false = GONE. Sukses menembak LayoutCreated; gagal "
       + "via ErrorOccurred.")
-  public void CallCreateHorizontalScrollLayout(AndroidViewComponent container,
+  public void CreateHorizontalScrollLayout(AndroidViewComponent container,
       int id, int width, int height, boolean visible, int backgroundColor) {
     make(container, id, "HorizontalScrollArrangement", width, height, visible,
         backgroundColor);

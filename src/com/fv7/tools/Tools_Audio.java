@@ -28,7 +28,7 @@ import java.util.Map;
 
 @UsesPermissions("android.permission.INTERNET")
 @DesignerComponent(
-    version = 24,
+    version = 25,
     description = "Tools_Audio: putar BANYAK audio ber-id (background, tanpa tampilan), kontrol "
         + "pause/resume/seek/maju/mundur, loop, volume. Satu id = satu audio, bisa jalan bareng. "
         + "Id dikelola CreateAudioId (atau CreateUniqueId Tools_Base). "
@@ -262,7 +262,7 @@ public class Tools_Audio extends AndroidNonvisibleComponent
       + "= mulai dari awal. Tampilan (Slider/Label) bikin sendiri dari "
       + "AudioStarted/ProgressChanged/Finished. Sukses menembak AudioStarted; gagal via "
       + "ErrorOccurred.")
-  public void CallPlayAudio(final String path, final int id) {
+  public void PlayAudio(final String path, final int id) {
     if (id < 1) {
       Shared.err(this, "Audio", id, "id harus >= 1 (pakai CreateAudioId)");
       return;
@@ -458,7 +458,7 @@ public class Tools_Audio extends AndroidNonvisibleComponent
   }
 
   @SimpleProperty(description = "SET: Hentikan audio (posisi kembali ke 0, tanpa event). "
-      + "Putar lagi via CallPlayAudio (mulai dari awal). Cek via IsAudioIdActive.")
+      + "Putar lagi via PlayAudio (mulai dari awal). Cek via IsAudioIdActive.")
   public void StopAudio(int id) {
     try {
       boolean has;
@@ -585,7 +585,7 @@ public class Tools_Audio extends AndroidNonvisibleComponent
 
   // ================= ID =================
 
-  @SimpleFunction(description = "Buat id audio unik baru (Number, siap pakai ke CallPlayAudio).")
+  @SimpleFunction(description = "Buat id audio unik baru (Number, siap pakai ke PlayAudio).")
   public int CreateAudioId() {
     int id = Ids.createFor(Ids.AUDIO);
     if (id < 1) {
@@ -882,7 +882,7 @@ public class Tools_Audio extends AndroidNonvisibleComponent
         Integer.valueOf(percent));
   }
 
-  @SimpleEvent(description = "Audio selesai (tidak loop). Putar lagi via CallPlayAudio.")
+  @SimpleEvent(description = "Audio selesai (tidak loop). Putar lagi via PlayAudio.")
   public void AudioFinished(int id) {
     Shared.fire(this, "AudioFinished", Integer.valueOf(id));
   }

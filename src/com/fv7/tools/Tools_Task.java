@@ -35,7 +35,7 @@ import java.util.Map;
 import java.util.Set;
 
 @DesignerComponent(
-    version = 24,
+    version = 25,
     description = "Tools_Task: penjadwal full-stack ber-id. Tugas dalam-aplikasi "
         + "(sekali/berulang/terjadwal) + alarm sistem via AlarmManager (buka "
         + "aplikasi saat bunyi) + notifikasi ongoing + wake-lock + variabel/extra "
@@ -44,10 +44,10 @@ import java.util.Set;
         + "Id dikelola CreateTaskId. Tanpa Service/receiver khusus (aman "
         + "manifest, lolos Play). Setiap event ada fallback polling "
         + "(GetTaskStatus/Result/Progress, GetAlarmInfo, CheckStartupAlarm). "
-        + "List id URUT PEMBUATAN. WAJIB di Screen.Initialize: CallCheckStartupAlarm "
-        + "lalu CallRestoreAlarms (alarm TIDAK hidup sendiri habis reboot). DENAH "
+        + "List id URUT PEMBUATAN. WAJIB di Screen.Initialize: CheckStartupAlarm "
+        + "lalu RestoreAlarms (alarm TIDAK hidup sendiri habis reboot). DENAH "
         + "BERHENTI: jeda sementara -> SetPauseTask; batalkan jadwal tapi alarm "
-        + "tetap -> CallCancelTask; cabut alarm tapi jadwal tetap -> SetCancelAlarm; "
+        + "tetap -> CancelTask; cabut alarm tapi jadwal tetap -> SetCancelAlarm; "
         + "buang selamanya -> RemoveTaskId. Konvensi awalan: Is = boolean (colok ke "
         + "if), Call = async + hasil lewat event, Set = tanpa feedback sukses "
         + "(gagal via ErrorOccurred), Get = nilai balik sinkron.",
@@ -357,7 +357,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
   // ================= ID =================
 
   @SimpleFunction(description = "Buat id tugas unik baru (Number, siap pakai "
-      + "ke CallSchedule*/CallScheduleAlarm). Urutan pembuatan menentukan urutan list.")
+      + "ke Schedule*). Urutan pembuatan menentukan urutan list.")
   public int CreateTaskId() {
     int id = Ids.createFor(Ids.TASK);
     if (id < 1) {
@@ -421,13 +421,13 @@ public class Tools_Task extends AndroidNonvisibleComponent
   @SimpleFunction(description = "CALL: Batalkan SEMUA tugas dalam-aplikasi (alarm "
       + "sistem tidak ikut; pakai SetCancelAllAlarms bila perlu). Tiap tugas "
       + "yang jalan menembak TaskCancelled.")
-  public void CallCancelAllTasks() {
+  public void CancelAllTasks() {
     ArrayList<Integer> all;
     synchronized (lock) {
       all = new ArrayList<Integer>(tasks.keySet());
     }
     for (int i = 0; i < all.size(); i = i + 1) {
-      CallCancelTask(all.get(i).intValue());
+      CancelTask(all.get(i).intValue());
     }
   }
 
@@ -692,7 +692,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
       + "mili-detik + payload teks. Jadwal diterima = menembak TaskStarted, lalu "
       + "TaskFinished. Payload kompleks = JSON via Tools_Base (kirim JsonEncode, "
       + "terima JsonDecode). Gagal via ErrorOccurred.")
-  public void CallScheduleOnce(int id, long delayMillis, String payload) {
+  public void ScheduleOnce(int id, long delayMillis, String payload) {
     scheduleKind(id, "once", delayMillis, 0, 1, payload);
   }
 
@@ -700,7 +700,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
       + "interval + jumlah ulang (mis. 5; -1/0 = selamanya; 1 = sekali) + payload. "
       + "Tiap tick menembak TaskTick; selesai menembak TaskFinished. Payload "
       + "kompleks = JSON via Tools_Base (kirim JsonEncode, terima JsonDecode).")
-  public void CallScheduleRepeating(int id, long initialDelayMillis,
+  public void ScheduleRepeating(int id, long initialDelayMillis,
       long intervalMillis, int repeatCount, String payload) {
     long iv = intervalMillis < MIN_INTERVAL ? MIN_INTERVAL : intervalMillis;
     scheduleKind(id, "repeating", initialDelayMillis, iv, repeatCount,
@@ -708,9 +708,9 @@ public class Tools_Task extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "CALL: Jadwalkan tugas pada jam epoch mili-detik "
-      + "(lihat NowMillis; mau jam harian tanpa epoch = CallScheduleDailyAt). "
+      + "(lihat NowMillis; mau jam harian tanpa epoch = ScheduleDailyAt). "
       + "Lewat = langsung jalan.")
-  public void CallScheduleAt(int id, long epochMillis, String payload) {
+  public void ScheduleAt(int id, long epochMillis, String payload) {
     long delay = epochMillis - System.currentTimeMillis();
     if (delay < 0) {
       delay = 0;
@@ -861,7 +861,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "CALL: Batalkan tugas ber-id (jadwal dalam-aplikasi "
       + "saja). Hasil lewat TaskCancelled.")
-  public void CallCancelTask(int id) {
+  public void CancelTask(int id) {
     boolean had = false;
     synchronized (lock) {
       Task t = tasks.get(Integer.valueOf(id));
@@ -948,7 +948,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "Waktu sekarang epoch mili-detik (untuk CallScheduleAt/CallScheduleAlarm).")
+  @SimpleFunction(description = "Waktu sekarang epoch mili-detik (untuk ScheduleAt/ScheduleAlarm).")
   public long NowMillis() {
     return System.currentTimeMillis();
   }
@@ -1224,7 +1224,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
       + "Settings; belum = bukakan Settings + GotPermission(false + pesan). "
       + "Hasil akhir (user mengaktifkan atau tidak) cek via IsExactAlarmAllowed "
       + "sepulang dari Settings. Tanpa return.")
-  public void CallSetExactAlarmPermission() {
+  public void SetExactAlarmPermission() {
     final String perm = "android.permission.SCHEDULE_EXACT_ALARM";
     boolean ok = false;
     try {
@@ -1270,10 +1270,10 @@ public class Tools_Task extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "CALL: Pasang alarm SISTEM sekali bunyi: id + epoch "
       + "mili-detik + payload + exact (true = tepat waktu bila izin ada). "
-      + "Bunyi = membuka aplikasi; baca via CallCheckStartupAlarm/AlarmFired. "
-      + "Mau jam harian tanpa epoch = CallScheduleDailyAt. Tersimpan di HP; "
-      + "untuk hidup lagi habis reboot, panggil CallRestoreAlarms di Initialize.")
-  public void CallScheduleAlarm(int id, long epochMillis, String payload,
+      + "Bunyi = membuka aplikasi; baca via CheckStartupAlarm/AlarmFired. "
+      + "Mau jam harian tanpa epoch = ScheduleDailyAt. Tersimpan di HP; "
+      + "untuk hidup lagi habis reboot, panggil RestoreAlarms di Initialize.")
+  public void ScheduleAlarm(int id, long epochMillis, String payload,
       boolean exact) {
     if (id < 1) {
       Shared.err(this, "Alarm", id, "id harus >= 1 (pakai CreateTaskId)");
@@ -1309,8 +1309,8 @@ public class Tools_Task extends AndroidNonvisibleComponent
   @SimpleFunction(description = "CALL: Pasang alarm SISTEM berulang: id + epoch "
       + "pertama + interval + payload. Interval <1 detik dibulatkan ke 1 detik "
       + "(hemat baterai, aturan Android). Tersimpan di HP; untuk hidup lagi "
-      + "habis reboot, panggil CallRestoreAlarms di Initialize.")
-  public void CallScheduleRepeatingAlarm(int id, long firstEpochMillis,
+      + "habis reboot, panggil RestoreAlarms di Initialize.")
+  public void ScheduleRepeatingAlarm(int id, long firstEpochMillis,
       long intervalMillis, String payload) {
     if (id < 1) {
       Shared.err(this, "Alarm", id, "id harus >= 1 (pakai CreateTaskId)");
@@ -1351,7 +1351,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
       + "id + jam 0-23 + menit 0-59 + payload. Bunyi tiap hari jam itu (interval "
       + "24 jam, mulai kejadian terdekat: lewat jam hari ini = besok). Salah "
       + "jam/menit = ErrorOccurred. Batal via SetCancelAlarm.")
-  public void CallScheduleDailyAt(int id, int hour, int minute, String payload) {
+  public void ScheduleDailyAt(int id, int hour, int minute, String payload) {
     if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
       Shared.err(this, "Alarm", id, "jam 0-23, menit 0-59");
       return;
@@ -1365,11 +1365,11 @@ public class Tools_Task extends AndroidNonvisibleComponent
     if (epoch <= System.currentTimeMillis()) {
       epoch = epoch + 86400000L;
     }
-    CallScheduleRepeatingAlarm(id, epoch, 86400000L, payload);
+    ScheduleRepeatingAlarm(id, epoch, 86400000L, payload);
   }
 
   @SimpleProperty(description = "SET: Cabut alarm sistem ber-id (tugas dalam-aplikasi "
-      + "dengan id sama tidak ikut; pakai CallCancelTask bila perlu).")
+      + "dengan id sama tidak ikut; pakai CancelTask bila perlu).")
   public void CancelAlarm(int id) {
     cancelStatic(context, id);
     unpersistAlarm(id);
@@ -1431,7 +1431,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
   @SimpleFunction(description = "CALL: WAJIB dipanggil di Screen.Initialize (dan "
       + "timer bila perlu): cek apakah aplikasi dibuka oleh alarm Tools_Task. "
       + "Tanpa return: bila dibuka oleh alarm dan datanya baru, menembak AlarmFired.")
-  public void CallCheckStartupAlarm() {
+  public void CheckStartupAlarm() {
     int found = -1;
     String pay = "";
     try {
@@ -1500,7 +1500,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
       + "reboot: WAJIB panggil di Screen.Initialize; alarm TIDAK hidup sendiri). "
       + "Selesai menembak AlarmsRestored (jumlah dipasang ulang; 0 = tidak ada "
       + "tersimpan).")
-  public void CallRestoreAlarms() {
+  public void RestoreAlarms() {
     int restored = 0;
     try {
       SharedPreferences p = prefs(context);
@@ -1770,20 +1770,20 @@ public class Tools_Task extends AndroidNonvisibleComponent
   }
 
   @SimpleEvent(description = "Alarm sistem bunyi (aplikasi dibuka oleh alarm): "
-      + "id + payload. Selalu cek juga via CallCheckStartupAlarm di Initialize.")
+      + "id + payload. Selalu cek juga via CheckStartupAlarm di Initialize.")
   public void AlarmFired(int id, String payload) {
     Shared.fire(this, "AlarmFired",
         Integer.valueOf(id), payload == null ? "" : payload);
   }
 
-  @SimpleEvent(description = "Restore alarm selesai (hasil CallRestoreAlarms): "
+  @SimpleEvent(description = "Restore alarm selesai (hasil RestoreAlarms): "
       + "jumlah alarm dipasang ulang (0 = tidak ada tersimpan). Habis reboot = "
-      + "panggil CallRestoreAlarms di Initialize, alarm TIDAK hidup sendiri.")
+      + "panggil RestoreAlarms di Initialize, alarm TIDAK hidup sendiri.")
   public void AlarmsRestored(int count) {
     Shared.fire(this, "AlarmsRestored", Integer.valueOf(count));
   }
 
-  @SimpleEvent(description = "Hasil CallSetExactAlarmPermission Task (HANYA "
+  @SimpleEvent(description = "Hasil SetExactAlarmPermission Task (HANYA "
       + "izin exact-alarm Task - tidak menembak untuk izin tools lain): success "
       + "+ izin + pesan + permanentlyDenied. success=true = boleh pasang exact "
       + "(lanjut). false + permanentlyDenied=false = belum boleh (Settings "

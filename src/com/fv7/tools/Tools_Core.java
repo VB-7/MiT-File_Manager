@@ -30,7 +30,7 @@ import java.util.Map;
 import java.util.Set;
 
 @DesignerComponent(
-    version = 22,
+    version = 23,
     description = "Tools_Core: mesin komponen dinamis generik ber-id. Bikin komponen "
         + "MIT apa pun saat aplikasi jalan (Button, Label, TextBox, Image, CheckBox, "
         + "Switch, Slider, Spinner, ListView, DatePicker, TimePicker, Space, "
@@ -39,10 +39,10 @@ import java.util.Set;
         + "plus SetProperty/GetProperty/Invoke generik. Id dikelola CreateDynamicId. "
         + "List id URUT PEMBUATAN. Catatan: event klik komponen dinamis dilayani "
         + "Tools_Core (blok Any generik MIT tidak ikut terpicu untuknya). "
-        + "Pemula: pakai CallCreateDynamicComponent + Set satu-satu (rambu jelas); "
+        + "Pemula: pakai CreateDynamicComponent + Set satu-satu (rambu jelas); "
         + "jalan pintas 10-soket hanya bila sudah pede butuh sekaligus. "
         + "Konvensi awalan: Is = boolean (colok ke if), Call = async + hasil lewat "
-        + "event (CallInvokeDynamic pengecualian resmi: sinkron, hasil via return), "
+        + "event (InvokeDynamic pengecualian resmi: sinkron, hasil via return), "
         + "Set = tanpa feedback sukses (gagal via ErrorOccurred), Get = nilai balik "
         + "sinkron.",
     category = ComponentCategory.EXTENSION,
@@ -133,7 +133,7 @@ public class Tools_Core extends AndroidNonvisibleComponent
       + "reservasi otomatis diadopsi). Sukses menembak ComponentCreated; "
       + "klik/longklik menembak CoreClicked/CoreLongClicked; gagal via "
       + "ErrorOccurred. Pemula mulai dari sini + Set satu-satu.")
-  public void CallCreateDynamicComponent(String typeName,
+  public void CreateDynamicComponent(String typeName,
       AndroidViewComponent container, final int id) {
     final String canon = canonical(typeName);
     if (canon == null) {
@@ -372,7 +372,7 @@ public class Tools_Core extends AndroidNonvisibleComponent
 
   private void build(String canon, AndroidViewComponent container, int id,
       String[] names, Object[] values) {
-    CallCreateDynamicComponent(canon, container, id);
+    CreateDynamicComponent(canon, container, id);
     boolean ok;
     synchronized (compLock) {
       ok = comps.containsKey(Integer.valueOf(id));
@@ -390,7 +390,7 @@ public class Tools_Core extends AndroidNonvisibleComponent
       + "LEBAR + TINGGI (angka MIT: -2 isi, -1 otomatis, positif pixel). "
       + "Sama seperti Create + Set berulang, tapi satu blok. Hanya bila sudah "
       + "pede butuh sekaligus; pemula pakai Create + Set satu-satu.")
-  public void CallCreateDynamicButton(AndroidViewComponent container, int id,
+  public void CreateDynamicButton(AndroidViewComponent container, int id,
       String text, int textColor, int backgroundColor, float fontSize,
       boolean bold, boolean visible, int width, int height) {
     build("Button", container, id,
@@ -406,7 +406,7 @@ public class Tools_Core extends AndroidNonvisibleComponent
       + "lengkap dengan teks, warna, ukuran font, tebal, visibilitas, "
       + "LEBAR + TINGGI (angka MIT). Hanya bila sudah pede butuh sekaligus; "
       + "pemula pakai Create + Set satu-satu.")
-  public void CallCreateDynamicLabel(AndroidViewComponent container, int id,
+  public void CreateDynamicLabel(AndroidViewComponent container, int id,
       String text, int textColor, int backgroundColor, float fontSize,
       boolean bold, boolean visible, int width, int height) {
     build("Label", container, id,
@@ -422,7 +422,7 @@ public class Tools_Core extends AndroidNonvisibleComponent
       + "lengkap dengan hint, warna, ukuran font, tebal, visibilitas, "
       + "LEBAR + TINGGI (angka MIT). Hanya bila sudah pede butuh sekaligus; "
       + "pemula pakai Create + Set satu-satu.")
-  public void CallCreateDynamicTextBox(AndroidViewComponent container, int id,
+  public void CreateDynamicTextBox(AndroidViewComponent container, int id,
       String hint, int textColor, int backgroundColor, float fontSize,
       boolean bold, boolean visible, int width, int height) {
     build("TextBox", container, id,
@@ -439,7 +439,7 @@ public class Tools_Core extends AndroidNonvisibleComponent
       + "(angka MIT). Isi picture seperti Image.Picture biasa "
       + "(path/asset/URL). Hanya bila sudah pede butuh sekaligus; "
       + "pemula pakai Create + Set satu-satu.")
-  public void CallCreateDynamicImage(AndroidViewComponent container, int id,
+  public void CreateDynamicImage(AndroidViewComponent container, int id,
       String picturePath, boolean visible, int width, int height) {
     build("Image", container, id,
         new String[] { "Picture", "Visible", "Width", "Height" },
@@ -485,7 +485,7 @@ public class Tools_Core extends AndroidNonvisibleComponent
       + "RequestFocus untuk TextBox, Clear untuk TextBox/ListView; kosong bila "
       + "void/gagal; gagal via ErrorOccurred). args = list argumen (kosong bila "
       + "tanpa argumen).")
-  public String CallInvokeDynamic(int id, String name, YailList args) {
+  public String InvokeDynamic(int id, String name, YailList args) {
     Component comp;
     synchronized (compLock) {
       comp = comps.get(Integer.valueOf(id));

@@ -37,7 +37,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 
 @DesignerComponent(
-    version = 24,
+    version = 25,
     description = "Tools_Style: percantik komponen/wadah yang kelihatan "
         + "(Button, Label, Arrangement, gambar Tools_Image, komponen dinamis, "
         + "dsb). Radius, border, gradien, elevation, padding, margin, opacity, "
@@ -714,7 +714,7 @@ public class Tools_Style extends AndroidNonvisibleComponent {
       + "(0-100). Mis. 0->100 muncul, 100->0 hilang. durationMs mis. 300; "
       + "durationMs<=0 = tanpa set durasi (jalan instan). Menembak "
       + "AnimationStarted/AnimationEnded.")
-  public void CallAnimateFade(AndroidViewComponent comp, int durationMs,
+  public void AnimateFade(AndroidViewComponent comp, int durationMs,
       int startPercent, int endPercent) {
     View v = viewOf(comp, "Fade");
     if (v == null) {
@@ -754,7 +754,7 @@ public class Tools_Style extends AndroidNonvisibleComponent {
   @SimpleFunction(description = "CALL: Animasi geser-masuk: direction = colok "
       + "DirectionLeft/DirectionRight/DirectionTop/DirectionBottom ; teks left/right/top/bottom = cara lama. durationMs mis. "
       + "300; durationMs<=0 = tanpa set durasi (jalan instan).")
-  public void CallAnimateSlideIn(AndroidViewComponent comp,
+  public void AnimateSlideIn(AndroidViewComponent comp,
       @Options(SlideDirection.class) String direction,
       int durationMs) {
     View v = viewOf(comp, "SlideIn");
@@ -790,7 +790,7 @@ public class Tools_Style extends AndroidNonvisibleComponent {
   @SimpleFunction(description = "CALL: Animasi skala: ke toXPercent/toYPercent "
       + "(100 = normal). durationMs mis. 300; durationMs<=0 = tanpa set durasi "
       + "(jalan instan).")
-  public void CallAnimateScale(AndroidViewComponent comp, int durationMs,
+  public void AnimateScale(AndroidViewComponent comp, int durationMs,
       int toXPercent, int toYPercent) {
     View v = viewOf(comp, "Scale");
     if (v == null) {
@@ -806,7 +806,7 @@ public class Tools_Style extends AndroidNonvisibleComponent {
   @SimpleFunction(description = "CALL: Animasi putar (derajat, searah jarum jam). "
       + "durationMs mis. 300; durationMs<=0 = tanpa set durasi (jalan "
       + "instan).")
-  public void CallAnimateRotation(AndroidViewComponent comp, int durationMs,
+  public void AnimateRotation(AndroidViewComponent comp, int durationMs,
       float degrees) {
     View v = viewOf(comp, "RotationAnim");
     if (v == null) {

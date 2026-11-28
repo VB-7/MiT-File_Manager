@@ -31,7 +31,7 @@ import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
 @DesignerComponent(
-    version = 22,
+    version = 23,
     description = "Tools_Compress: bikin ZIP, ekstrak ZIP, intip isi ZIP, dan deteksi "
         + "jenis arsip (zip/rar/7z/tar/gz/...) dari magic-bytes. RAR/7z terdeteksi "
         + "namun belum bisa dibuka (butuh library luar) — ZIP penuh bisa. "
@@ -144,7 +144,7 @@ public class Tools_Compress extends AndroidNonvisibleComponent {
       + "\"list kosong\"). destZip = path file zip tujuan (sudah ada = DITIMPA). "
       + "Mulai = menembak Started; gagal via ErrorOccurred. "
       + "Pantau via ZipStarted/ProgressChanged/Finished. Satu proses ZIP per saat.")
-  public void CallZipFiles(Object paths, String destZip) {
+  public void ZipFiles(Object paths, String destZip) {
     if (!Shared.claimSlot("zip")) {
       Shared.err(this, "Zip", 0, "masih ada proses arsip berjalan");
       ZipFinished(false, "", "", 0, 0, "masih ada proses arsip berjalan");
@@ -378,7 +378,7 @@ public class Tools_Compress extends AndroidNonvisibleComponent {
       + "Finished gagal \"ekstrak gagal (bukan ZIP valid?)\". Batalkan via SetCancelZip "
       + "(file yang sudah terekstrak tetap ada). Pantau via "
       + "UnzipStarted/ProgressChanged/Finished.")
-  public void CallUnzip(String zipPath, String destFolder) {
+  public void Unzip(String zipPath, String destFolder) {
     if (!Shared.claimSlot("zip")) {
       Shared.err(this, "Zip", 0, "masih ada proses arsip berjalan");
       UnzipFinished(false, "", 0, 0, "masih ada proses arsip berjalan");

@@ -1025,6 +1025,72 @@ public final class Shared {
     return (r / 100) + "." + dec + " " + unit;
   }
 
+  // ================= satuan waktu (Millisecond..Year) =================
+
+  public static final String[] TIME_UNITS = {"Millisecond", "Second",
+      "Minute", "Hour", "Day", "Month", "Year"};
+
+  // Faktor ke detik: bulan = 30 hari, tahun = 365 hari.
+  private static final double[] TIME_SECONDS = {0.001, 1.0, 60.0, 3600.0,
+      86400.0, 2592000.0, 31536000.0};
+
+  /** Index satuan waktu kanonik. Terima alias Indonesia/Inggris/singkat
+   *  (case-insensitive, trim). Tak dikenal = -1. */
+  public static int timeUnitIndex(String u) {
+    try {
+      String s = u == null ? "" : u.trim().toLowerCase();
+      if (s.length() == 0) {
+        return -1;
+      }
+      if (s.equals("millisecond") || s.equals("milliseconds")
+          || s.equals("milis") || s.equals("mili")
+          || s.equals("milidetik") || s.equals("mildetik")
+          || s.equals("ms")) {
+        return 0;
+      } else if (s.equals("second") || s.equals("seconds")
+          || s.equals("sec") || s.equals("secs") || s.equals("s")
+          || s.equals("detik") || s.equals("dtk")) {
+        return 1;
+      } else if (s.equals("minute") || s.equals("minutes")
+          || s.equals("min") || s.equals("mins")
+          || s.equals("menit") || s.equals("mnt")) {
+        return 2;
+      } else if (s.equals("hour") || s.equals("hours")
+          || s.equals("hr") || s.equals("hrs") || s.equals("h")
+          || s.equals("jam")) {
+        return 3;
+      } else if (s.equals("day") || s.equals("days") || s.equals("d")
+          || s.equals("hari")) {
+        return 4;
+      } else if (s.equals("month") || s.equals("months")
+          || s.equals("mon") || s.equals("mons")
+          || s.equals("bulan") || s.equals("bln")) {
+        return 5;
+      } else if (s.equals("year") || s.equals("years")
+          || s.equals("yr") || s.equals("yrs") || s.equals("y")
+          || s.equals("tahun") || s.equals("thn")) {
+        return 6;
+      }
+    } catch (Exception e) {
+      // abaikan
+    }
+    return -1;
+  }
+
+  /** Konversi value dari satuan fromIdx ke toIdx (tanpa pembulatan).
+   *  Index tak valid = -1. */
+  public static double convertTimeValue(double value, int fromIdx, int toIdx) {
+    try {
+      if (fromIdx < 0 || fromIdx >= TIME_SECONDS.length
+          || toIdx < 0 || toIdx >= TIME_SECONDS.length) {
+        return -1;
+      }
+      return value * TIME_SECONDS[fromIdx] / TIME_SECONDS[toIdx];
+    } catch (Exception e) {
+      return -1;
+    }
+  }
+
   // ================= deteksi arsip (magic bytes, tanpa library) =================
 
   /**

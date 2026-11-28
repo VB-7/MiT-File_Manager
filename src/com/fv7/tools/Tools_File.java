@@ -43,7 +43,7 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 28,
+    version = 29,
     description = "Tools_File: file/folder teks, salin/pindah/hapus/rename, direktori, izin "
         + "storage 1 pintu (SetStoragePermission + cek + GotPermission), "
         + "picker/opener, base64-ke-file, info ruang. Konvensi awalan: "
@@ -2029,8 +2029,8 @@ public class Tools_File extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "CALL: ukuran file lewat event (untuk Auto). "
       + "unit = satuan eksplisit atau teks \"Auto\" (= satuan terbesar yang pas). "
-      + "Hasil lewat GotFileSize(path, fileName, size, unit). size -1 = tidak "
-      + "ada/gagal/unit tak dikenal.")
+      + "Hasil lewat GotFileSize(success, path, fileName, size, unit, message). "
+      + "size -1 = tidak ada/gagal/unit tak dikenal.")
   public void RequestFileSize(final String path, final String unit) {
     final Tools_File me = this;
     AsynchUtil.runAsynchronously(new Runnable() {
@@ -2053,7 +2053,7 @@ public class Tools_File extends AndroidNonvisibleComponent
           final String uu = u;
           me.fireOnUi(new Runnable() {
             public void run() {
-              me.GotFileSize(fP, fN, -1, uu);
+              me.GotFileSize(false, fP, fN, -1, uu, "file tidak ada");
             }
           });
           return;
@@ -2068,7 +2068,7 @@ public class Tools_File extends AndroidNonvisibleComponent
           final String uu = u;
           me.fireOnUi(new Runnable() {
             public void run() {
-              me.GotFileSize(fP, fN, -1, uu);
+              me.GotFileSize(false, fP, fN, -1, uu, "unit tak dikenal");
             }
           });
           return;
@@ -2077,7 +2077,7 @@ public class Tools_File extends AndroidNonvisibleComponent
         final String uu = Shared.SIZE_UNITS[ti];
         me.fireOnUi(new Runnable() {
           public void run() {
-            me.GotFileSize(fP, fN, v, uu);
+            me.GotFileSize(true, fP, fN, v, uu, "");
           }
         });
       }
@@ -3234,13 +3234,13 @@ public class Tools_File extends AndroidNonvisibleComponent
     Shared.fire(this, "GotText", Boolean.valueOf(success), path, fileName, content);
   }
 
-  @SimpleEvent(description = "Hasil RequestFileSize: path + nama file + size "
-      + "(angka hasil konversi, -1 = tidak ada/gagal/unit tak dikenal) + unit "
-      + "satuannya apa.")
-  public void GotFileSize(String path, String fileName, double size,
-      String unit) {
-    Shared.fire(this, "GotFileSize", path, fileName,
-        Double.valueOf(size), unit);
+  @SimpleEvent(description = "Hasil RequestFileSize: success + path + nama file "
+      + "+ size (angka hasil konversi, -1 bila gagal) + unit satuannya apa + "
+      + "message (kosong bila sukses).")
+  public void GotFileSize(boolean success, String path, String fileName,
+      double size, String unit, String message) {
+    Shared.fire(this, "GotFileSize", Boolean.valueOf(success), path, fileName,
+        Double.valueOf(size), unit, message);
   }
 
   @SimpleEvent(description = "1 file akan mulai disalin/dipindah: path sumber + path "

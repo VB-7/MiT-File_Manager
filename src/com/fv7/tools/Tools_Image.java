@@ -45,7 +45,7 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 25,
+    version = 26,
     description = "Tools_Image: tampilkan BANYAK gambar ber-id ke layout (path/URL/base64 mandiri) + "
         + "gambar dari base64 + info ukuran. Id dikelola CreateImageId / Tools_Base. "
         + "Sukses menembak ImageShown (id + path); gagal via ErrorOccurred. "
@@ -346,7 +346,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
       + "(bisa kepotong). Catatan kamera: foto hasil kamera bisa tampil miring "
       + "(orientasi Exif belum dibaca). Sukses menembak "
       + "ImageShown; gagal via ErrorOccurred.")
-  public void CallShowImage(final AndroidViewComponent container, final String source,
+  public void ShowImage(final AndroidViewComponent container, final String source,
       final int id, final int width, final int height,
       final boolean fit) {
     if (id < 1) {
@@ -1162,7 +1162,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "SET: ganti gambar ber-id yang SUDAH tampil "
-      + "dengan sumber baru. SATU pintu input sama seperti CallShowImage: "
+      + "dengan sumber baru. SATU pintu input sama seperti ShowImage: "
       + "path file/asset, file:/// absolut, http(s) URL (di-cache otomatis), "
       + "base64 (mentah / data:...), atau content:// — terdeteksi otomatis. "
       + "View, ukuran & mode fit TETAP (tidak dibuat ulang); zoom bila aktif "
@@ -1175,7 +1175,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
     }
     if (cur == null) {
       Shared.err(this, "Image", id,
-          "id gambar tidak ada (tampilkan dulu via CallShowImage)");
+          "id gambar tidak ada (tampilkan dulu via ShowImage)");
       return;
     }
     final String src = Shared.clean(source == null ? "" : source);
@@ -1240,7 +1240,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
                 ImageView iv = imageOf(id);
                 if (iv == null) {
                   Shared.err(Tools_Image.this, "Image", id,
-                      "id gambar tidak ada (tampilkan dulu via CallShowImage)");
+                      "id gambar tidak ada (tampilkan dulu via ShowImage)");
                   return;
                 }
                 iv.setImageBitmap(fBmp);
@@ -1586,7 +1586,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
       + "(bisa kepotong). INGAT: halaman slider mulai dari 0 "
       + "(bukan 1 seperti daftar id). Geser menembak "
       + "SliderChanged; baca kapan saja via GetSliderIndex.")
-  public void CallCreateImageSlider(final AndroidViewComponent container,
+  public void CreateImageSlider(final AndroidViewComponent container,
       final int id, final boolean horizontal, final Object paths,
       final int width, final int height, final boolean fit) {
     if (id < 1) {
@@ -2708,7 +2708,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
 
   // ================= ID =================
 
-  @SimpleFunction(description = "Buat id gambar unik baru (Number, siap pakai ke CallShowImage).")
+  @SimpleFunction(description = "Buat id gambar unik baru (Number, siap pakai ke ShowImage).")
   public int CreateImageId() {
     int id = Ids.createFor(Ids.IMAGE);
     if (id < 1) {
@@ -2771,7 +2771,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "Buat id slider unik baru (Number, siap pakai "
-      + "ke CallCreateImageSlider).")
+      + "ke CreateImageSlider).")
   public int CreateSliderId() {
     int id = Ids.createFor(Ids.SLIDER);
     if (id < 1) {
@@ -2843,7 +2843,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
       + "dipasang ke Image.Picture. Hasil lewat AfterPictureBase64Ready. "
       + "Satu proses per saat: panggilan kedua saat sibuk = DITOLAK "
       + "(AfterPictureBase64Ready success=false + ErrorOccurred).")
-  public void CallBase64ToPicture(final String base64) {
+  public void Base64ToPicture(final String base64) {
     if (!Shared.claimSlot("b64pic")) {
       Shared.err(this, "Base64", 0, "masih ada proses gambar berjalan");
       AfterPictureBase64Ready(false, "", "", "masih ada proses gambar berjalan");
@@ -3024,7 +3024,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
 
   // ================= EVENTS =================
 
-  @SimpleEvent(description = "Hasil CallShowImage/SetImageSource: gambar ber-id tampil. "
+  @SimpleEvent(description = "Hasil ShowImage/SetImageSource: gambar ber-id tampil. "
       + "id + path YANG JADI (URL/base64/content -> file cache; asset/file -> path itu; "
       + "penting untuk simpan/bagi gambar).")
   public void ImageShown(int id, String path) {
@@ -3074,7 +3074,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
     Shared.fire(this, "PictureStarted");
   }
 
-  @SimpleEvent(description = "Hasil CallBase64ToPicture: success pertama, path absolut "
+  @SimpleEvent(description = "Hasil Base64ToPicture: success pertama, path absolut "
       + "(cache), fileName paling belakang. Path siap ke Image.Picture.")
   public void AfterPictureBase64Ready(boolean success, String path,
       String fileName, String message) {

@@ -38,7 +38,7 @@ import java.util.Map;
 
 @UsesPermissions("android.permission.INTERNET")
 @DesignerComponent(
-    version = 24,
+    version = 25,
     description = "Tools_Video: putar BANYAK video ber-id di dalam layout (Arrangement MIT / dinamis), "
         + "kontrol ala VLC (pause/resume/seek/maju/mundur/double-tap), loop, volume. "
         + "Satu id = satu video, bisa jalan bareng. Id dikelola CreateVideoId (atau "
@@ -243,7 +243,7 @@ public class Tools_Video extends AndroidNonvisibleComponent
       + "wadah (bisa gepeng bila rasio beda; samakan rasio wadah dengan video). Controller "
       + "bawaan + slider sendiri bisa rebutan: pilih satu. Sukses menembak VideoStarted; "
       + "gagal via ErrorOccurred.")
-  public void CallPlayVideoIn(final AndroidViewComponent container,
+  public void PlayVideoIn(final AndroidViewComponent container,
       final String path, final int id) {
     if (id < 1) {
       Shared.err(this, "Video", id, "id harus >= 1 (pakai CreateVideoId)");
@@ -771,7 +771,7 @@ public class Tools_Video extends AndroidNonvisibleComponent
 
   // ================= ID =================
 
-  @SimpleFunction(description = "Buat id video unik baru (Number, siap pakai ke CallPlayVideoIn).")
+  @SimpleFunction(description = "Buat id video unik baru (Number, siap pakai ke PlayVideoIn).")
   public int CreateVideoId() {
     int id = Ids.createFor(Ids.VIDEO);
     if (id < 1) {
@@ -1072,7 +1072,7 @@ public class Tools_Video extends AndroidNonvisibleComponent
         Integer.valueOf(percent));
   }
 
-  @SimpleEvent(description = "Video selesai (tidak loop). Putar lagi via CallPlayVideoIn.")
+  @SimpleEvent(description = "Video selesai (tidak loop). Putar lagi via PlayVideoIn.")
   public void VideoFinished(int id) {
     Shared.fire(this, "VideoFinished", Integer.valueOf(id));
   }

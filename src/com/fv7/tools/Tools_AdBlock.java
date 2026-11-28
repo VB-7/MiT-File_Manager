@@ -42,7 +42,7 @@ import java.util.List;
 import java.util.Set;
 
 @DesignerComponent(
-    version = 11,
+    version = 12,
     description = "(Digabung ke Tools_Webview: proyek baru cukup pakai Tools_Webview. Komponen ini dipertahankan agar proyek lama tetap jalan.) Tools_AdBlock: mesin AdBlock AUTO ala 1DM — banyak list beda "
         + "tipe dipakai SEKALIGUS dalam satu mesin gabungan (bukan per-id). "
         + "Sumber bawaan 27 URL (EasyList, uAssets, AdGuard, Fanboy, ABPindo, "
@@ -206,6 +206,15 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
   public static final ArrayList<Component> adListeners =
       new ArrayList<Component>();
   public static boolean adInitDone = false;
+  // Cache pola regex terkompilasi (LRU maks 1500): hasil SAMA dengan kompilasi
+  // per panggil, hanya lebih cepat. Kunci = pola SESUDAH opsi $ dipotong.
+  private static final java.util.LinkedHashMap<String, java.util.regex.Pattern> patCache =
+      new java.util.LinkedHashMap<String, java.util.regex.Pattern>(256, 0.75f, true) {
+        protected boolean removeEldestEntry(
+            java.util.Map.Entry<String, java.util.regex.Pattern> e) {
+          return size() > 1500;
+        }
+      };
 
   private final Context context;
   private final Activity activity;
@@ -1205,7 +1214,7 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
       }
       int want = "host".equals(type) ? 1 : "rule".equals(type) ? 2
           : "white".equals(type) ? 3 : 4;
-      ArrayList<String> fresh = new ArrayList<String>();
+      LinkedHashSet<String> fresh = new LinkedHashSet<String>();
       long expBest = -1L;
       for (int k = 0; k < keys.size(); k = k + 1) {
         String url = providerUrl(keys.get(k));
@@ -2279,6 +2288,13 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
       if (r.indexOf("##") >= 0 || r.indexOf("#$#") >= 0) {
         return false;
       }
+      // Opsi ABP ($...): potong dari pola. Opsi tipe (script/image/...) berlaku
+      // untuk semua tipe (konteks tipe tak tersedia); domain=/third-party butuh
+      // konteks halaman (belum tersedia) jadi diabaikan. Pola tanpa opsi = utuh.
+      int dol = r.indexOf('$');
+      if (dol >= 0) {
+        r = r.substring(0, dol);
+      }
       StringBuilder rx = new StringBuilder();
       for (int i = 0; i < r.length(); i = i + 1) {
         char c = r.charAt(i);
@@ -2299,7 +2315,27 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
       if (pat.length() < 4) {
         return false;
       }
-      return low.matches(".*" + pat + ".*");
+      java.util.regex.Pattern rxp;
+      synchronized (patCache) {
+        if (patCache.containsKey(pat)) {
+          rxp = patCache.get(pat);
+        } else {
+          java.util.regex.Pattern c = null;
+          try {
+            c = java.util.regex.Pattern.compile(".*" + pat + ".*");
+          } catch (Exception e) {
+            c = null;
+          }
+          if (c != null) {
+            patCache.put(pat, c);
+          }
+          rxp = c;
+        }
+      }
+      if (rxp == null) {
+        return false;
+      }
+      return rxp.matcher(low).matches();
     } catch (Exception e) {
       return false;
     }
@@ -2956,7 +2992,9 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
   }
 
   @SimpleFunction(description = "True bila URL ini DIBLOKIR mesin gabungan "
-      + "(whitelist dicek dulu). Ini yang dipakai webview tiap request.")
+      + "(whitelist dicek dulu). Ini yang dipakai webview tiap request. "
+      + "Batasan: opsi $ dipotong dari pola (tipe/domain diabaikan) + pola "
+      + "pendek dilewati (cocok sederhana, bukan ABP-penuh).")
   public boolean IsAdBlocked(String url) {
     return shouldBlock(url == null ? "" : url);
   }

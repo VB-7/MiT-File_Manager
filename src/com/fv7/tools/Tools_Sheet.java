@@ -40,14 +40,14 @@ import java.util.Map;
 import java.util.Set;
 
 @DesignerComponent(
-    version = 24,
+    version = 25,
     description = "Tools_Sheet: bottom-sheet dialog ber-id (pakai Arrangement "
         + "sebagai konten), toast, dan notifikasi bar status Android. Sheet: "
-        + "RegisterSheet (+SetSheetStyle) / ShowSimpleSheet -> CallShowSheet / "
-        + "CallDismissSheet + event SheetHidden, animasi geser otomatis. Notifikasi: "
+        + "RegisterSheet (+SetSheetStyle) / ShowSimpleSheet -> ShowSheet / "
+        + "DismissSheet + event SheetHidden, animasi geser otomatis. Notifikasi: "
         + "channel otomatis, butuh izin POST_NOTIFICATIONS di Android 13+ (HANYA "
         + "notifikasi; toast/sheet TIDAK butuh izin ini; pakai "
-        + "CallSetNotificationPermission atau izinkan manual). Id dikelola "
+        + "SetNotificationPermission atau izinkan manual). Id dikelola "
         + "CreateSheetId (notifikasi: CreateNotificationId). List id URUT "
         + "PEMBUATAN. Konvensi awalan: Is = boolean (colok ke if), Call = async + "
         + "hasil lewat event, Set = tanpa feedback sukses (gagal via ErrorOccurred), "
@@ -138,7 +138,7 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
   @SimpleFunction(description = "Daftarkan bottom-sheet ber-id dengan gaya BAKU "
       + "(bawah, lebar penuh, dim 50, geser-bawah 250ms, bisa tutup back/luar, "
       + "geser-tutup aktif). content = Arrangement (dipindah ke dialog saat "
-      + "tampil, dikembalikan saat tutup). Gaya cukup = langsung CallShowSheet; "
+      + "tampil, dikembalikan saat tutup). Gaya cukup = langsung ShowSheet; "
       + "mau gaya lain = SetSheetStyle dulu. Sukses tanpa event; gagal via "
       + "ErrorOccurred.")
   public void RegisterSheet(final int id, final AndroidViewComponent content) {
@@ -218,7 +218,7 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
   @SimpleFunction(description = "CALL: tampilkan sheet SEDERHANA dari Arrangement "
       + "dalam 1 blok (tanpa Register dulu): gaya baku bawah + full-width + "
       + "dim 50 + geser-bawah, id dibuat otomatis. Kembali: id sheet (tampil via "
-      + "event SheetShown; tutup via CallDismissSheet; -1 bila gagal).")
+      + "event SheetShown; tutup via DismissSheet; -1 bila gagal).")
   public int ShowSimpleSheet(final AndroidViewComponent content) {
     int id = Ids.createFor(Ids.SHEET);
     if (id < 1) {
@@ -233,7 +233,7 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
     if (!ok) {
       return -1;
     }
-    CallShowSheet(id);
+    ShowSheet(id);
     return id;
   }
 
@@ -497,7 +497,7 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
                 go = ddy > h / 3.0f;
               }
               if (go) {
-                CallDismissSheet(id);
+                DismissSheet(id);
                 return true;
               }
             } catch (Exception ex) {
@@ -516,7 +516,7 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "CALL: Tampilkan sheet ber-id (animasi geser naik "
       + "otomatis). Hasil lewat SheetShown.")
-  public void CallShowSheet(final int id) {
+  public void ShowSheet(final int id) {
     final Sheet s = need(id, "Show");
     if (s == null) {
       return;
@@ -553,9 +553,9 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "CALL: Tutup sheet ber-id (animasi keluar). "
       + "Hasil lewat SheetHidden. Dismiss = tutup TAPI registrasi tetap (bisa "
-      + "CallShowSheet lagi); beda dengan RemoveSheetId (tutup + id dibuang) dan "
+      + "ShowSheet lagi); beda dengan RemoveSheetId (tutup + id dibuang) dan "
       + "SetClearSheets (buang semua).")
-  public void CallDismissSheet(final int id) {
+  public void DismissSheet(final int id) {
     final Sheet s = need(id, "Dismiss");
     if (s == null) {
       return;
@@ -647,7 +647,7 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "Hapus sheet ber-id: tutup diam-diam (tanpa "
       + "SheetHidden), kembalikan konten ke layout asal, lepas id. Remove = tutup "
-      + "+ id dibuang; beda dengan CallDismissSheet (registrasi tetap) dan "
+      + "+ id dibuang; beda dengan DismissSheet (registrasi tetap) dan "
       + "SetClearSheets (buang semua).")
   public void RemoveSheetId(final int id) {
     try {
@@ -666,7 +666,7 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
   @SimpleFunction(description = "CALL: tampilkan toast (pesan singkat bawah layar). "
       + "longDuration = tampil lebih lama. Sukses menembak ToastShown; gagal via "
       + "ErrorOccurred. Toast TIDAK butuh izin notifikasi.")
-  public void CallShowToast(final String message, final boolean longDuration) {
+  public void ShowToast(final String message, final boolean longDuration) {
     final String m = message == null ? "" : message;
     try {
       activity.runOnUiThread(new Runnable() {
@@ -719,7 +719,7 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
       + "GotPermission(true) tanpa dialog; belum = dialog izin (end-user yang "
       + "mutusin) + GotPermission. permanentlyDenied=true = permanen "
       + "(aktifkan manual di Setelan). Tanpa return.")
-  public void CallSetNotificationPermission() {
+  public void SetNotificationPermission() {
     final String perm = "android.permission.POST_NOTIFICATIONS";
     int sdk = Build.VERSION.SDK_INT;
     if (sdk < 33) {
@@ -808,9 +808,9 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
   @SimpleFunction(description = "CALL: tampilkan notifikasi bar status: id (minta ke "
       + "CreateNotificationId; manual boleh tapi dobel = tertimpa), judul, isi. "
       + "Tap notifikasi membuka aplikasi. Hanya NOTIFIKASI yang butuh izin "
-      + "POST_NOTIFICATIONS (minta dulu via CallSetNotificationPermission; toast/sheet tidak). Sukses menembak NotificationShown; "
+      + "POST_NOTIFICATIONS (minta dulu via SetNotificationPermission; toast/sheet tidak). Sukses menembak NotificationShown; "
       + "gagal (mis. izin belum ada) via ErrorOccurred.")
-  public void CallSetNotification(final int id, final String title,
+  public void SetNotification(final int id, final String title,
       final String text) {
     ensureChannel();
     final String t = title == null ? "" : title;
@@ -1030,7 +1030,7 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "SET: Hapus SEMUA sheet Tools_Sheet (tutup "
       + "diam-diam, konten dikembalikan, id dilepas). Clear = buang semua; beda "
-      + "dengan CallDismissSheet (registrasi tetap) dan RemoveSheetId (satu id).")
+      + "dengan DismissSheet (registrasi tetap) dan RemoveSheetId (satu id).")
   public void SetClearSheets() {
     ArrayList<Integer> all;
     synchronized (sheetLock) {
@@ -1107,27 +1107,27 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
   // ================= EVENTS =================
 
   @SimpleEvent(description = "Sheet ber-id tertutup (back/luar/Dismiss): id. "
-      + "Registrasi tetap, tampilkan lagi via CallShowSheet.")
+      + "Registrasi tetap, tampilkan lagi via ShowSheet.")
   public void SheetHidden(int id) {
     Shared.fire(this, "SheetHidden", Integer.valueOf(id));
   }
 
-  @SimpleEvent(description = "Sheet ber-id tampil (hasil CallShowSheet/ShowSimpleSheet): id.")
+  @SimpleEvent(description = "Sheet ber-id tampil (hasil ShowSheet/ShowSimpleSheet): id.")
   public void SheetShown(int id) {
     Shared.fire(this, "SheetShown", Integer.valueOf(id));
   }
 
-  @SimpleEvent(description = "Toast tampil (hasil CallShowToast).")
+  @SimpleEvent(description = "Toast tampil (hasil ShowToast).")
   public void ToastShown() {
     Shared.fire(this, "ToastShown");
   }
 
-  @SimpleEvent(description = "Notifikasi tampil (hasil CallSetNotification): id.")
+  @SimpleEvent(description = "Notifikasi tampil (hasil SetNotification): id.")
   public void NotificationShown(int id) {
     Shared.fire(this, "NotificationShown", Integer.valueOf(id));
   }
 
-  @SimpleEvent(description = "Hasil CallSetNotificationPermission Sheet (HANYA "
+  @SimpleEvent(description = "Hasil SetNotificationPermission Sheet (HANYA "
       + "izin notifikasi Sheet - tidak menembak untuk izin tools lain): success "
       + "+ izin + pesan + permanentlyDenied. success=true = beres (lanjut). "
       + "false + permanentlyDenied=false = user menolak (boleh tanya lagi). "
