@@ -3161,7 +3161,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "SET hijau: jadikan webview ber-id sebagai "
       + "current (dipakai semua blok tanpa id). Id tidak ada via "
-      + "ErrorOccurred.", category = PropertyCategory.BEHAVIOR)
+      + "ErrorOccurred.")
   public void WebView(final int id) {
     final WebView w = viewOf(id);
     if (w == null) {
