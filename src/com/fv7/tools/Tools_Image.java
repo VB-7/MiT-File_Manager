@@ -45,8 +45,7 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 26,
-    description = "Tools_Image: tampilkan BANYAK gambar ber-id ke layout (path/URL/base64 mandiri) + "
+    version = 27,    description = "Tools_Image: tampilkan BANYAK gambar ber-id ke layout (path/URL/base64 mandiri) + "
         + "gambar dari base64 + info ukuran. Id dikelola CreateImageId / Tools_Base. "
         + "Sukses menembak ImageShown (id + path); gagal via ErrorOccurred. "
         + "List id URUT PEMBUATAN (index 1 = pertama dibuat). INGAT DUA KALENDER: "
@@ -258,6 +257,11 @@ public class Tools_Image extends AndroidNonvisibleComponent
       if (!f.exists()) {
         return null;
       }
+      try {
+        f.setLastModified(System.currentTimeMillis());
+      } catch (Exception e) {
+        // abaikan (proteksi LRU best-effort)
+      }
       FileInputStream fin = new FileInputStream(f);
       try {
         return Shared.readAll(fin);
@@ -336,7 +340,8 @@ public class Tools_Image extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "CALL: tampilkan gambar ber-id ke layout (Arrangement MIT / dinamis). "
       + "SATU pintu input: path file/asset, file:/// absolut, http(s) URL "
-      + "(diunduh sekali lalu di-cache otomatis — tampil ulang = tanpa unduh), "
+      + "(diunduh sekali lalu di-cache otomatis, satu salinan per URL — "
+      + "tampil ulang = tanpa unduh), "
       + "base64 (mentah / data:...), atau content:// — "
       + "terdeteksi otomatis. Bisa jalan bareng (satu id = satu gambar). "
       + "id = penanda (minta ke CreateImageId / "
@@ -377,12 +382,6 @@ public class Tools_Image extends AndroidNonvisibleComponent
         String err = "";
         try {
           if (src.regionMatches(true, 0, "http", 0, 4)) {
-            String name = Shared.sanitize(guessName(src));
-            File cache = context.getCacheDir();
-            if (!cache.exists()) {
-              cache.mkdirs();
-            }
-            File dst = Shared.uniqueFile(cache, "img_" + id + "_" + name);
             byte[] data = readUrlCache(src);
             if (data == null) {
               HttpURLConnection c = (HttpURLConnection) new URL(src).openConnection();
@@ -419,18 +418,10 @@ public class Tools_Image extends AndroidNonvisibleComponent
               if (bmp == null) {
                 err = "URL bukan gambar yang valid";
               } else {
-                FileOutputStream out = new FileOutputStream(dst);
-                try {
-                  out.write(data);
-                  out.flush();
-                } finally {
-                  try {
-                    out.close();
-                  } catch (Exception e) {
-                    // abaikan
-                  }
+                disp = urlCachePath(src);
+                if (disp.length() == 0) {
+                  disp = src;
                 }
-                disp = dst.getAbsolutePath();
               }
             } else if (err.length() == 0) {
               err = "URL tidak bisa diunduh";
@@ -489,23 +480,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
               if (bmp == null) {
                 err = "content bukan gambar yang valid";
               } else {
-                File cache = context.getCacheDir();
-                if (!cache.exists()) {
-                  cache.mkdirs();
-                }
-                File dst = Shared.uniqueFile(cache, "img_" + id + "_content.png");
-                FileOutputStream out = new FileOutputStream(dst);
-                try {
-                  out.write(data);
-                  out.flush();
-                } finally {
-                  try {
-                    out.close();
-                  } catch (Exception e) {
-                    // abaikan
-                  }
-                }
-                disp = dst.getAbsolutePath();
+                disp = src;
               }
             }
           } else {
@@ -630,26 +605,64 @@ public class Tools_Image extends AndroidNonvisibleComponent
     });
   }
 
-  private String guessName(String url) {
+  /** Path file cache untuk URL (ada bila pernah diunduh). "" bila tidak ada. */
+  private String urlCachePath(String url) {
     try {
-      String u = url;
-      int q = u.indexOf('?');
-      if (q >= 0) {
-        u = u.substring(0, q);
+      File d = imgCacheDir();
+      String k = md5hex(url);
+      if (d == null || k == null) {
+        return "";
       }
-      int h = u.indexOf('#');
-      if (h >= 0) {
-        u = u.substring(0, h);
+      File f = new File(d, k + urlExt(url));
+      if (!f.exists()) {
+        return "";
       }
-      int s = u.lastIndexOf('/');
-      String n = (s >= 0 && s + 1 < u.length()) ? u.substring(s + 1) : "image";
-      n = Shared.sanitize(n);
-      if (n.indexOf('.') < 0) {
-        n = n + ".png";
-      }
-      return n;
+      return f.getAbsolutePath();
     } catch (Exception e) {
-      return "image.png";
+      return "";
+    }
+  }
+
+  /** Batasi file pic_* (hasil Base64ToPicture) agar cache tidak menumpuk:
+   *  simpan maxKeep terbaru, hapus sisanya. Tanpa feedback. */
+  private void prunePicCache(File dir, int maxKeep) {
+    try {
+      if (dir == null || maxKeep < 1) {
+        return;
+      }
+      File[] fs = dir.listFiles();
+      if (fs == null || fs.length == 0) {
+        return;
+      }
+      ArrayList<File> pics = new ArrayList<File>();
+      for (int i = 0; i < fs.length; i = i + 1) {
+        String n = fs[i].getName();
+        if (n.startsWith("pic_")) {
+          pics.add(fs[i]);
+        }
+      }
+      int drop = pics.size() - (maxKeep - 1);
+      if (drop <= 0) {
+        return;
+      }
+      for (int i = 0; i < pics.size(); i = i + 1) {
+        for (int j = i + 1; j < pics.size(); j = j + 1) {
+          if (pics.get(j).lastModified() < pics.get(i).lastModified()) {
+            File t = pics.get(i);
+            pics.set(i, pics.get(j));
+            pics.set(j, t);
+          }
+        }
+      }
+      for (int i = 0; i < drop; i = i + 1) {
+        try {
+          pics.get(i).delete();
+        } catch (Exception e) {
+          // abaikan
+        }
+      }
+    } catch (Exception e) {
+      // abaikan
     }
   }
 
@@ -1008,7 +1021,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: kembalikan zoom gambar ber-id ke pas (1.0). Tanpa feedback.")
+  @SimpleFunction(description = "SET: kembalikan zoom gambar ber-id ke pas (1.0). Tanpa feedback.")
   public void ResetZoom(final int id) {
     try {
       form.runOnUiThread(new Runnable() {
@@ -1203,8 +1216,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
         String disp = "";
         try {
           if (src.regionMatches(true, 0, "http", 0, 4)
-              || src.startsWith("data:") || looksBase64(src)
-              || src.regionMatches(true, 0, "content://", 0, 10)) {
+              || src.startsWith("data:") || looksBase64(src)) {
             File cache = context.getCacheDir();
             if (!cache.exists()) {
               cache.mkdirs();
@@ -1222,6 +1234,8 @@ public class Tools_Image extends AndroidNonvisibleComponent
               }
             }
             disp = dst.getAbsolutePath();
+          } else if (src.regionMatches(true, 0, "content://", 0, 10)) {
+            disp = src;
           } else if (Shared.isAssetPath(src)) {
             disp = src;
           } else {
@@ -2839,7 +2853,8 @@ public class Tools_Image extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "CALL: decode base64 jadi gambar di cache. Path hasil langsung bisa "
+  @SimpleFunction(description = "CALL: decode base64 jadi gambar di cache "
+      + "(file lama otomatis dibatasi 20 terbaru). Path hasil langsung bisa "
       + "dipasang ke Image.Picture. Hasil lewat AfterPictureBase64Ready. "
       + "Satu proses per saat: panggilan kedua saat sibuk = DITOLAK "
       + "(AfterPictureBase64Ready success=false + ErrorOccurred).")
@@ -2879,6 +2894,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
             if (!cache.exists()) {
               cache.mkdirs();
             }
+            prunePicCache(cache, 20);
             File dst = new File(cache, "pic_" + System.currentTimeMillis() + "." + ext);
             FileOutputStream out = new FileOutputStream(dst);
             try {

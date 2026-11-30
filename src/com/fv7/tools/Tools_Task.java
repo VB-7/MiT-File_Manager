@@ -35,7 +35,7 @@ import java.util.Map;
 import java.util.Set;
 
 @DesignerComponent(
-    version = 25,
+    version = 26,
     description = "Tools_Task: penjadwal full-stack ber-id. Tugas dalam-aplikasi "
         + "(sekali/berulang/terjadwal) + alarm sistem via AlarmManager (buka "
         + "aplikasi saat bunyi) + notifikasi ongoing + wake-lock + variabel/extra "
@@ -718,7 +718,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
     scheduleKind(id, "once", delay, 0, 1, payload);
   }
 
-  @SimpleProperty(description = "SET: Jeda tugas ber-id (berlaku untuk once/repeating "
+  @SimpleFunction(description = "SET: Jeda tugas ber-id (berlaku untuk once/repeating "
       + "yang belum selesai). Lanjut via SetResumeTask. Bukan jeda/jalan = ErrorOccurred. "
       + "Sukses diam.")
   public void PauseTask(int id) {
@@ -744,7 +744,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
     updateActive(id);
   }
 
-  @SimpleProperty(description = "SET: Lanjutkan tugas yang dijeda (SetPauseTask). "
+  @SimpleFunction(description = "SET: Lanjutkan tugas yang dijeda (SetPauseTask). "
       + "Bukan jeda = ErrorOccurred. Sukses diam.")
   public void ResumeTask(int id) {
     Task t;
@@ -1096,7 +1096,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "Hapus SEMUA extra tugas ber-id.")
+  @SimpleFunction(description = "Hapus SEMUA extra tugas ber-id.")
   public void ClearTaskExtras(int id) {
     synchronized (lock) {
       Task t = tasks.get(Integer.valueOf(id));
@@ -1368,7 +1368,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
     ScheduleRepeatingAlarm(id, epoch, 86400000L, payload);
   }
 
-  @SimpleProperty(description = "SET: Cabut alarm sistem ber-id (tugas dalam-aplikasi "
+  @SimpleFunction(description = "SET: Cabut alarm sistem ber-id (tugas dalam-aplikasi "
       + "dengan id sama tidak ikut; pakai CancelTask bila perlu).")
   public void CancelAlarm(int id) {
     cancelStatic(context, id);
@@ -1639,7 +1639,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: Hapus notifikasi ongoing ber-id.")
+  @SimpleFunction(description = "SET: Hapus notifikasi ongoing ber-id.")
   public void HideOngoingNotification(int id) {
     try {
       NotificationManager nm = (NotificationManager) context

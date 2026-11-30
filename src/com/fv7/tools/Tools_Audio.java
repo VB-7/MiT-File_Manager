@@ -28,7 +28,7 @@ import java.util.Map;
 
 @UsesPermissions("android.permission.INTERNET")
 @DesignerComponent(
-    version = 25,
+    version = 26,
     description = "Tools_Audio: putar BANYAK audio ber-id (background, tanpa tampilan), kontrol "
         + "pause/resume/seek/maju/mundur, loop, volume. Satu id = satu audio, bisa jalan bareng. "
         + "Id dikelola CreateAudioId (atau CreateUniqueId Tools_Base). "
@@ -256,7 +256,7 @@ public class Tools_Audio extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "CALL: Putar audio ber-id (background, tanpa tampilan). Bisa jalan bareng "
       + "(satu id = satu audio). path file (/Download/... atau absolut apa adanya), "
-      + "file:/// absolut, atau http(s) URL (streaming, izin INTERNET otomatis dibawa). "
+      + "file:/// absolut, content:// (langsung, tanpa salin cache), atau http(s) URL (streaming, izin INTERNET otomatis dibawa). "
       + "id dari CreateAudioId atau CreateUniqueId Tools_Base (reservasi diadopsi). "
       + "Id yang masih bunyi tidak bisa dipakai ulang (Stop/Pause dulu). Stop lalu Play "
       + "= mulai dari awal. Tampilan (Slider/Label) bikin sendiri dari "
@@ -294,6 +294,15 @@ public class Tools_Audio extends AndroidNonvisibleComponent
             }
             if (sa.regionMatches(true, 0, "http", 0, 4)) {
               mp.setDataSource(sa);
+            } else if (Shared.isContentUri(sa)) {
+              android.net.Uri uu = android.net.Uri.parse(sa);
+              try {
+                context.getContentResolver().takePersistableUriPermission(uu,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+              } catch (Exception e) {
+                // abaikan (hak sekali pakai tetap jalan)
+              }
+              mp.setDataSource(context, uu);
             } else if (sa.startsWith("file://")) {
               File ff = Shared.resolveRooted(sa);
               if (ff == null || !ff.exists()) {
@@ -413,7 +422,7 @@ public class Tools_Audio extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: Jeda audio yang sedang bunyi. Tanpa feedback. "
+  @SimpleFunction(description = "SET: Jeda audio yang sedang bunyi. Tanpa feedback. "
       + "Cek status via IsAudioPaused.")
   public void PauseAudio(int id) {
     try {
@@ -435,7 +444,7 @@ public class Tools_Audio extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: Lanjutkan audio yang dijeda. Tanpa feedback. "
+  @SimpleFunction(description = "SET: Lanjutkan audio yang dijeda. Tanpa feedback. "
       + "Cek status via IsAudioPaused.")
   public void ResumeAudio(int id) {
     try {
@@ -457,7 +466,7 @@ public class Tools_Audio extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: Hentikan audio (posisi kembali ke 0, tanpa event). "
+  @SimpleFunction(description = "SET: Hentikan audio (posisi kembali ke 0, tanpa event). "
       + "Putar lagi via PlayAudio (mulai dari awal). Cek via IsAudioIdActive.")
   public void StopAudio(int id) {
     try {
@@ -526,7 +535,7 @@ public class Tools_Audio extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: Maju audio sejauh SkipSeconds DETIK. "
+  @SimpleFunction(description = "SET: Maju audio sejauh SkipSeconds DETIK. "
       + "Tanpa feedback.")
   public void ForwardAudio(int id) {
     seekBySeconds(id, skipSeconds);
@@ -538,7 +547,7 @@ public class Tools_Audio extends AndroidNonvisibleComponent
     seekBySeconds(id, seconds);
   }
 
-  @SimpleProperty(description = "SET: Mundur audio sejauh SkipSeconds DETIK. "
+  @SimpleFunction(description = "SET: Mundur audio sejauh SkipSeconds DETIK. "
       + "Tanpa feedback.")
   public void BackwardAudio(int id) {
     seekBySeconds(id, -skipSeconds);

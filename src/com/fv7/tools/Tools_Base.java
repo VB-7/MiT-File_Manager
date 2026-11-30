@@ -28,7 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 @DesignerComponent(
-    version = 28,
+    version = 29,
     description = "Fondasi Tools: id pool global + util Tag untuk id komponen "
         + "LUAR (auto-konversi teks angka: \"5\" = 5) + util dasar (JSON, URI, "
         + "waktu, byte, mime). Butuh id? CreateUniqueId (global, reservasi "
@@ -100,7 +100,7 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     return Ids.busyList();
   }
 
-  @SimpleProperty(description = "SET: lepas paksa id yang macet (ruang UGD). "
+  @SimpleFunction(description = "SET: lepas paksa id yang macet (ruang UGD). "
       + "Resep urut: Cancel/Stop/Remove pemiliknya DULU, SetForceReleaseId "
       + "TERAKHIR. Id macet bila cancel tidak melepas / crash di tengah. "
       + "Tanpa feedback.")
@@ -638,7 +638,25 @@ public class Tools_Base extends AndroidNonvisibleComponent {
   @SimpleFunction(description = "Catatan update paket Tools (dibaca lewat blok, "
       + "karena panel info extension tidak bisa diubah manual).")
   public String GetWhatsNew() {
-    return "v33 2026-11-27: KOMPONEN BARU Tools_Pdf v1 + Tools_PdfView v1 "
+    return "v35 2026-11-30: ANTI-CACHE + BLOK UNGU (breaking: 33 blok hijau "
+        + "jadi ungu, blok lama merah — pasang ulang). 33 blok perintah ber-id "
+        + "hijau (@SimpleProperty) jadi ungu (@SimpleFunction): Audio/Video "
+        + "Pause/Resume/Stop/Forward/Backward; Downloader Cancel/Pause/Resume; "
+        + "Task Pause/Resume/ClearTaskExtras/HideOngoingNotification/CancelAlarm; "
+        + "Sheet CancelNotification; Image ResetZoom; PdfView NextPage/PrevPage; "
+        + "Webview GoBack/GoForward/Reload/Stop/DismissJsAlert/WebView/"
+        + "ClearFormData/ClearInternalHistory/Pause/Resume; Base ForceReleaseId. "
+        + "Get*/Is* (259 blok) tetap biru bisa dicolok. File lokal tidak lagi "
+        + "disalin ke cache (baca/tulis langsung di path; copy/move terima "
+        + "content://; Audio/Video putar content:// langsung; Pdf/PdfView buka "
+        + "content:// langsung; Image URL satu salinan per URL; Base64ToPicture "
+        + "dibatasi 20 terbaru). Versi naik: Audio 26, Base 29, Downloader 27, "
+        + "File 30, Image 27, Pdf 2, PdfView 2, Sheet 26, Task 26, Video 26, "
+        + "Webview 12. "
+        + "v34 2026-11-28: Base 28 (ConvertTime/GetTimeUnits/GetSystemTime); "
+        + "AdBlock 12; File 29 (GotFileSize 6-param); Webview 11 "
+        + "(GetSslCertificate->RequestSslCertificate, nama Call* dihapus). "
+        + "v33 2026-11-27: KOMPONEN BARU Tools_Pdf v1 + Tools_PdfView v1 "
         + "(16 komponen). Pdf: teks per halaman/semua + judul/penulis/ukuran "
         + "halaman + render PNG/JPG (parser murni-Java). PdfView ber-id: "
         + "CreatePdfView + swipe/navigasi + zoom + 4 event opsional. BREAKING "

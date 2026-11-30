@@ -43,7 +43,7 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 29,
+    version = 30,
     description = "Tools_File: file/folder teks, salin/pindah/hapus/rename, direktori, izin "
         + "storage 1 pintu (SetStoragePermission + cek + GotPermission), "
         + "picker/opener, base64-ke-file, info ruang. Konvensi awalan: "
@@ -1507,6 +1507,11 @@ public class Tools_File extends AndroidNonvisibleComponent
         if (nm.length() == 0) {
           nm = "file_" + i;
         }
+      } else if (Shared.isContentUri(p)) {
+        nm = Shared.contentDisplayName(context, p);
+        if (nm.length() == 0) {
+          nm = "file_" + i;
+        }
       } else {
         nm = Shared.fileNameOf(p);
         if (nm.length() == 0) {
@@ -1634,6 +1639,9 @@ public class Tools_File extends AndroidNonvisibleComponent
       if (wantAsset(fP)) {
         return existsInAssets(fP);
       }
+      if (Shared.isContentUri(fP)) {
+        return Shared.contentReadable(context, fP);
+      }
       File src = rootedFile(fP);
       return src != null && src.isFile();
     } catch (Exception e) {
@@ -1664,6 +1672,11 @@ public class Tools_File extends AndroidNonvisibleComponent
       String srcName;
       if (wantAsset(fP)) {
         srcName = Shared.fileNameOf(Shared.assetName(fP));
+        if (srcName.length() == 0) {
+          srcName = "file";
+        }
+      } else if (Shared.isContentUri(fP)) {
+        srcName = Shared.contentDisplayName(context, fP);
         if (srcName.length() == 0) {
           srcName = "file";
         }
@@ -1810,6 +1823,7 @@ public class Tools_File extends AndroidNonvisibleComponent
       CopyProgressListener listener) {
     InputStream in = null;
     boolean fromAsset = false;
+    boolean fromContent = false;
     String aName = "";
     try {
       String p = Shared.clean(fP);
@@ -1843,6 +1857,36 @@ public class Tools_File extends AndroidNonvisibleComponent
           in = context.getAssets().open(aName);
         } catch (Exception e) {
           return "aset tidak ditemukan";
+        }
+      } else if (Shared.isContentUri(p)) {
+        fromContent = true;
+        try {
+          in = context.getContentResolver().openInputStream(
+              android.net.Uri.parse(p));
+        } catch (Exception e) {
+          in = null;
+        }
+        if (in == null) {
+          return "file sumber tidak bisa dibuka";
+        }
+        total = -1;
+        try {
+          android.content.res.AssetFileDescriptor afd = context
+              .getContentResolver().openAssetFileDescriptor(
+                  android.net.Uri.parse(p), "r");
+          if (afd != null) {
+            try {
+              total = afd.getLength();
+            } finally {
+              try {
+                afd.close();
+              } catch (Exception e2) {
+                // abaikan
+              }
+            }
+          }
+        } catch (Exception e) {
+          // tanpa total: progress 0 sampai selesai
         }
       } else {
         if (move && !dst.exists() && src.renameTo(dst)) {
@@ -1931,6 +1975,15 @@ public class Tools_File extends AndroidNonvisibleComponent
         listener.onProgress(100);
       }
       if (move && !fromAsset) {
+        if (fromContent) {
+          try {
+            android.provider.DocumentsContract.deleteDocument(
+                context.getContentResolver(),
+                android.net.Uri.parse(Shared.clean(fP)));
+          } catch (Exception e) {
+            // salinan tetap jadi; sumber tak terhapus
+          }
+        }
         try {
           File s2 = rootedFile(fP);
           if (s2 != null && s2.isFile()
@@ -1978,9 +2031,12 @@ public class Tools_File extends AndroidNonvisibleComponent
   // ================= GET / query =================
 
   @SimpleFunction(description = "Nama file dari sebuah path (buang foldernya). "
-      + "Olah string saja, tanpa scope. Butuh tebak nama dari URL? pakai "
-      + "GuessFileName (Downloader).")
+      + "Olah string saja, tanpa scope. content:// dibaca nama tampilannya. "
+      + "Butuh tebak nama dari URL? pakai GuessFileName (Downloader).")
   public String GetFileName(String path) {
+    if (Shared.isContentUri(path)) {
+      return Shared.contentDisplayName(context, path);
+    }
     return Shared.fileNameOf(path);
   }
 
@@ -2524,6 +2580,17 @@ public class Tools_File extends AndroidNonvisibleComponent
       try {
         if (wantAsset(p)) {
           in = context.getAssets().open(Shared.assetName(p));
+        } else if (Shared.isContentUri(p)) {
+          try {
+            in = context.getContentResolver().openInputStream(
+                android.net.Uri.parse(p));
+          } catch (Exception e) {
+            in = null;
+          }
+          if (in == null) {
+            Shared.err(this, "Hash", 0, "content tidak bisa dibuka");
+            return "";
+          }
         } else {
           File f = rootedFile(p);
           if (f == null || !f.isFile()) {
@@ -3009,6 +3076,13 @@ public class Tools_File extends AndroidNonvisibleComponent
         String p = uri.getPath();
         return p == null ? "" : p;
       }
+      if (uri.getAuthority() != null && uri.getAuthority().equals(
+          "com.android.externalstorage.documents")) {
+        File doc = Shared.externalDocFile(uri.toString());
+        if (doc != null) {
+          return doc.getAbsolutePath();
+        }
+      }
       Cursor c = null;
       try {
         ContentResolver cr = context.getContentResolver();
@@ -3018,12 +3092,15 @@ public class Tools_File extends AndroidNonvisibleComponent
           if (idx >= 0) {
             String p = c.getString(idx);
             if (p != null && p.length() > 0) {
-              return p;
+              File f = new File(p);
+              if (f.isFile()) {
+                return p;
+              }
             }
           }
         }
       } catch (Exception e) {
-        // jatuh ke salinan cache
+        // tanpa path: pemutar/blok baca content:// langsung
       } finally {
         if (c != null) {
           try {
@@ -3033,36 +3110,8 @@ public class Tools_File extends AndroidNonvisibleComponent
           }
         }
       }
-      String guess = uri.getLastPathSegment();
-      if (guess == null || guess.length() == 0) {
-        guess = "picked";
-      }
-      guess = Shared.sanitize(guess);
-      File cache = context.getCacheDir();
-      if (!cache.exists()) {
-        cache.mkdirs();
-      }
-      File dst = Shared.uniqueFile(cache, "pick_" + guess);
-      InputStream in = context.getContentResolver().openInputStream(uri);
-      try {
-        FileOutputStream out = new FileOutputStream(dst);
-        try {
-          Shared.copyStream(in, out);
-        } finally {
-          try {
-            out.close();
-          } catch (Exception e) {
-            // abaikan
-          }
-        }
-      } finally {
-        try {
-          in.close();
-        } catch (Exception e) {
-          // abaikan
-        }
-      }
-      return dst.getAbsolutePath();
+      // TANPA salinan cache: path asli atau "" (pakai uris untuk putar/baca).
+      return "";
     } catch (Exception e) {
       return "";
     }
@@ -3314,8 +3363,10 @@ public class Tools_File extends AndroidNonvisibleComponent
   }
 
   @SimpleEvent(description = "Hasil OpenMultiFilePicker: success + 3 list "
-      + "sejajar (uri, path absolut, nama file). success=false = dibatalkan "
-      + "atau tidak ada yang dipilih.")
+      + "sejajar (uri, path absolut, nama file). Path BISA kosong bila provider "
+      + "tidak memberi path — putar/baca langsung via uris (blok media dan "
+      + "salin/pindah menerima content:// tanpa salinan cache). success=false "
+      + "= dibatalkan atau tidak ada yang dipilih.")
   public void AfterMultiFilePicked(boolean success, YailList uris,
       YailList paths, YailList fileNames) {
     Shared.fire(this, "AfterMultiFilePicked", Boolean.valueOf(success), uris,

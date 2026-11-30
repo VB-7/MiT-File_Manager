@@ -89,7 +89,7 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 11,
+    version = 12,
     description = "Tools_Webview: webview ber-id ala Sunny Gupta v13 (blueprint "
         + "dicuri + disempurnakan, bukan fork). ID NUMBER dua arah (masuk/keluar "
         + "number, tanpa +0), simpan URUT PEMBUATAN + Current/Previous/First/"
@@ -1736,7 +1736,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: mundur 1 halaman. Tanpa feedback.")
+  @SimpleFunction(description = "SET: mundur 1 halaman. Tanpa feedback.")
   public void GoBack(final int id) {
     final WebView w = viewOf(id);
     if (w == null) {
@@ -1760,7 +1760,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: maju 1 halaman. Tanpa feedback.")
+  @SimpleFunction(description = "SET: maju 1 halaman. Tanpa feedback.")
   public void GoForward(final int id) {
     final WebView w = viewOf(id);
     if (w == null) {
@@ -1784,7 +1784,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: muat ulang halaman. Tanpa feedback.")
+  @SimpleFunction(description = "SET: muat ulang halaman. Tanpa feedback.")
   public void ReloadWebview(final int id) {
     final Holder h = holderOf(id);
     final WebView w = viewOf(id);
@@ -1808,7 +1808,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: hentikan load. Tanpa feedback.")
+  @SimpleFunction(description = "SET: hentikan load. Tanpa feedback.")
   public void StopWebview(final int id) {
     final WebView w = viewOf(id);
     if (w == null) {
@@ -2189,7 +2189,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "Tutup dialog alert webview ber-id.")
+  @SimpleFunction(description = "Tutup dialog alert webview ber-id.")
   public void DismissJsAlert(int id) {
     Holder h = holderOf(id);
     if (h == null || h.jsAlert == null) {
@@ -3159,7 +3159,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     return curId();
   }
 
-  @SimpleProperty(description = "SET hijau: jadikan webview ber-id sebagai "
+  @SimpleFunction(description = "SET hijau: jadikan webview ber-id sebagai "
       + "current (dipakai semua blok tanpa id). Id tidak ada via "
       + "ErrorOccurred.", category = PropertyCategory.BEHAVIOR)
   public void WebView(final int id) {
@@ -3442,7 +3442,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: hapus data form webview ber-id. Tanpa "
+  @SimpleFunction(description = "SET: hapus data form webview ber-id. Tanpa "
       + "feedback.")
   public void ClearFormData(final int id) {
     final WebView w = viewOf(id);
@@ -3464,7 +3464,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: hapus riwayat internal webview ber-id. "
+  @SimpleFunction(description = "SET: hapus riwayat internal webview ber-id. "
       + "Tanpa feedback.")
   public void ClearInternalHistory(final int id) {
     final WebView w = viewOf(id);
@@ -3683,7 +3683,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: jeda rendering webview ber-id "
+  @SimpleFunction(description = "SET: jeda rendering webview ber-id "
       + "(animasi/geolokasi). Tanpa feedback.")
   public void PauseWebView(final int id) {
     final WebView w = viewOf(id);
@@ -3706,7 +3706,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: lanjutkan webview ber-id yang di-pause. "
+  @SimpleFunction(description = "SET: lanjutkan webview ber-id yang di-pause. "
       + "Tanpa feedback.")
   public void ResumeWebView(final int id) {
     final WebView w = viewOf(id);

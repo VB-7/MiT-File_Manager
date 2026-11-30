@@ -510,6 +510,113 @@ public final class Shared {
     return p;
   }
 
+  /** True bila string adalah content:// URI. */
+  public static boolean isContentUri(String path) {
+    String p = normalizePath(path);
+    return p.regionMatches(true, 0, "content://", 0, 10);
+  }
+
+  /** Resolve dokumen external-storage (primary:... / uuid:...) ke File asli.
+   *  Kembali null bila bukan dokumen itu / tidak ada. */
+  public static File externalDocFile(String uriStr) {
+    try {
+      android.net.Uri u = android.net.Uri.parse(normalizePath(uriStr));
+      if (u == null || !"com.android.externalstorage.documents".equals(
+          u.getAuthority())) {
+        return null;
+      }
+      String docId = android.provider.DocumentsContract.getDocumentId(u);
+      if (docId == null) {
+        return null;
+      }
+      int ci = docId.indexOf(':');
+      if (ci < 0) {
+        return null;
+      }
+      String vol = docId.substring(0, ci);
+      String rel = docId.substring(ci + 1);
+      File base;
+      if ("primary".equalsIgnoreCase(vol)) {
+        base = android.os.Environment.getExternalStorageDirectory();
+      } else {
+        base = new File("/storage/" + vol);
+      }
+      if (base == null) {
+        return null;
+      }
+      File f = new File(base, rel);
+      return f.isFile() ? f : null;
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  /** Nama tampilan content:// via DisplayName; fallback segmen terakhir. */
+  public static String contentDisplayName(Context context, String uriStr) {
+    String fb = fileNameOf(normalizePath(uriStr));
+    try {
+      android.net.Uri u = android.net.Uri.parse(normalizePath(uriStr));
+      if (u == null || context == null) {
+        return fb;
+      }
+      android.database.Cursor c = null;
+      try {
+        c = context.getContentResolver().query(u,
+            new String[] { android.provider.OpenableColumns.DISPLAY_NAME },
+            null, null, null);
+        if (c != null && c.moveToFirst()) {
+          int idx = c.getColumnIndex(
+              android.provider.OpenableColumns.DISPLAY_NAME);
+          if (idx >= 0) {
+            String n = c.getString(idx);
+            if (n != null && n.length() > 0) {
+              return n;
+            }
+          }
+        }
+      } catch (Exception e) {
+        // abaikan, pakai fallback
+      } finally {
+        if (c != null) {
+          try {
+            c.close();
+          } catch (Exception e) {
+            // abaikan
+          }
+        }
+      }
+    } catch (Exception e) {
+      // abaikan
+    }
+    return fb;
+  }
+
+  /** True bila content:// bisa dibuka untuk baca. */
+  public static boolean contentReadable(Context context, String uriStr) {
+    java.io.InputStream in = null;
+    try {
+      if (context == null) {
+        return false;
+      }
+      android.net.Uri u = android.net.Uri.parse(normalizePath(uriStr));
+      if (u == null) {
+        return false;
+      }
+      in = context.getContentResolver().openInputStream(u);
+      return in != null;
+    } catch (Exception e) {
+      return false;
+    } finally {
+      if (in != null) {
+        try {
+          in.close();
+        } catch (Exception e) {
+          // abaikan
+        }
+      }
+    }
+  }
+
   /** CLEANER path sentral (dipakai SEMUA komponen): rapikan input user
    *  sebelum dipakai. Aturan:
    *  - spasi depan/belakang dibuang, backslash jadi slash;

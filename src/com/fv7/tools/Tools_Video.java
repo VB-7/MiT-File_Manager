@@ -38,7 +38,7 @@ import java.util.Map;
 
 @UsesPermissions("android.permission.INTERNET")
 @DesignerComponent(
-    version = 25,
+    version = 26,
     description = "Tools_Video: putar BANYAK video ber-id di dalam layout (Arrangement MIT / dinamis), "
         + "kontrol ala VLC (pause/resume/seek/maju/mundur/double-tap), loop, volume. "
         + "Satu id = satu video, bisa jalan bareng. Id dikelola CreateVideoId (atau "
@@ -234,7 +234,7 @@ public class Tools_Video extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "CALL: Putar video ber-id di dalam layout (Arrangement MIT / "
       + "dinamis). Bisa jalan bareng (satu id = satu video). path file (/Download/... atau "
-      + "absolut apa adanya), atau http(s) URL (streaming, izin INTERNET otomatis dibawa). "
+      + "absolut apa adanya), content:// (langsung), atau http(s) URL (streaming, izin INTERNET otomatis dibawa). "
       + "id dari CreateVideoId atau CreateUniqueId Tools_Base. "
       + "Atur tinggi wadah (mis. 300px) agar video kelihatan. Id yang masih main tidak bisa "
       + "dipakai ulang (Stop/Pause dulu). Id yang sama diputar di wadah lain = PINDAH "
@@ -330,7 +330,9 @@ public class Tools_Video extends AndroidNonvisibleComponent
               return;
             }
             if (sv.regionMatches(true, 0, "http", 0, 4)) {
-              fVv.setVideoURI(Uri.parse(sv));
+              fVv.setVideoURI(android.net.Uri.parse(sv));
+            } else if (Shared.isContentUri(sv)) {
+              fVv.setVideoURI(android.net.Uri.parse(sv));
             } else if (sv.startsWith("file://")) {
               File fv = Shared.resolveRooted(sv);
               if (fv == null || !fv.exists()) {
@@ -533,7 +535,7 @@ public class Tools_Video extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: Jeda video yang sedang main. Tanpa feedback. "
+  @SimpleFunction(description = "SET: Jeda video yang sedang main. Tanpa feedback. "
       + "Cek status via IsVideoPaused.")
   public void PauseVideo(int id) {
     try {
@@ -549,7 +551,7 @@ public class Tools_Video extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: Lanjutkan video yang dijeda. Tanpa feedback. "
+  @SimpleFunction(description = "SET: Lanjutkan video yang dijeda. Tanpa feedback. "
       + "Cek status via IsVideoPaused.")
   public void ResumeVideo(int id) {
     try {
@@ -565,7 +567,7 @@ public class Tools_Video extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: Hentikan video + lepas dari layout. "
+  @SimpleFunction(description = "SET: Hentikan video + lepas dari layout. "
       + "Id tetap tercatat (Play lagi langsung bisa, mulai dari awal). Tanpa event. "
       + "Bersih total via RemoveVideoId.")
   public void StopVideo(int id) {
@@ -636,13 +638,13 @@ public class Tools_Video extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: Maju video sejauh SkipSeconds DETIK. "
+  @SimpleFunction(description = "SET: Maju video sejauh SkipSeconds DETIK. "
       + "Tanpa feedback.")
   public void ForwardVideo(int id) {
     seekBySeconds(id, skipSeconds);
   }
 
-  @SimpleProperty(description = "SET: Mundur video sejauh SkipSeconds DETIK. "
+  @SimpleFunction(description = "SET: Mundur video sejauh SkipSeconds DETIK. "
       + "Tanpa feedback.")
   public void BackwardVideo(int id) {
     seekBySeconds(id, -skipSeconds);

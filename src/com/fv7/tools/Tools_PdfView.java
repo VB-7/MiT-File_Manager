@@ -35,7 +35,7 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 1,
+    version = 2,
     description = "Tools_PdfView: penampil PDF ber-id (satu paket dgn Tools_Pdf "
         + "non-visible). CreatePdfView(container, id) taruh viewer ke wadah "
         + "(mengikuti wadah) atau langsung; OpenPdf(id, path) tampil otomatis. "
@@ -670,7 +670,7 @@ public class Tools_PdfView extends AndroidNonvisibleComponent
   // ================= blok: dokumen + navigasi + zoom =================
 
   @SimpleFunction(description = "CALL: buka PDF ke viewer ber-id (path / //asset "
-      + "/ file:; content:/http: ditolak, unduh dulu). Mulai di halaman 1, "
+      + "/ file: / content:; http: ditolak, unduh dulu). Mulai di halaman 1, "
       + "zoom 100. Hasil lewat PdfOpened(id...).")
   public void OpenPdf(final int id, final String path) {
     final Holder h = holderOf(id);
@@ -687,6 +687,7 @@ public class Tools_PdfView extends AndroidNonvisibleComponent
         String p = Shared.clean(path);
         File src = null;
         File cache = null;
+        ParcelFileDescriptor preFd = null;
         if (wantAsset(p)) {
           src = Shared.assetToCache(context, p);
           cache = src;
@@ -694,6 +695,19 @@ public class Tools_PdfView extends AndroidNonvisibleComponent
             fireOpened(false, id, 0, "aset tidak ditemukan");
             Shared.err(Tools_PdfView.this, "PdfView", id,
                 "aset tidak ditemukan");
+            return;
+          }
+        } else if (Shared.isContentUri(p)) {
+          try {
+            preFd = context.getContentResolver().openFileDescriptor(
+                android.net.Uri.parse(p), "r");
+          } catch (Exception e) {
+            preFd = null;
+          }
+          if (preFd == null) {
+            fireOpened(false, id, 0, "content tidak bisa dibuka");
+            Shared.err(Tools_PdfView.this, "PdfView", id,
+                "content tidak bisa dibuka");
             return;
           }
         } else {
@@ -707,8 +721,13 @@ public class Tools_PdfView extends AndroidNonvisibleComponent
         ParcelFileDescriptor fd = null;
         PdfRenderer r = null;
         try {
-          fd = ParcelFileDescriptor.open(src,
-              ParcelFileDescriptor.MODE_READ_ONLY);
+          if (preFd != null) {
+            fd = preFd;
+            preFd = null;
+          } else {
+            fd = ParcelFileDescriptor.open(src,
+                ParcelFileDescriptor.MODE_READ_ONLY);
+          }
           r = new PdfRenderer(fd);
         } catch (Exception e) {
           try {
@@ -841,7 +860,7 @@ public class Tools_PdfView extends AndroidNonvisibleComponent
     return h == null ? 0 : h.curPage;
   }
 
-  @SimpleProperty(description = "SET: halaman berikut (swipe kiri). Tanpa "
+  @SimpleFunction(description = "SET: halaman berikut (swipe kiri). Tanpa "
       + "feedback; pindah via PageChanged.")
   public void NextPage(int id) {
     Holder h = holderOf(id);
@@ -851,7 +870,7 @@ public class Tools_PdfView extends AndroidNonvisibleComponent
     goTo(id, h.curPage + 1);
   }
 
-  @SimpleProperty(description = "SET: halaman sebelum (swipe kanan). Tanpa "
+  @SimpleFunction(description = "SET: halaman sebelum (swipe kanan). Tanpa "
       + "feedback; pindah via PageChanged.")
   public void PrevPage(int id) {
     Holder h = holderOf(id);

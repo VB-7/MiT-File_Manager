@@ -40,7 +40,7 @@ import java.util.Map;
 import java.util.Set;
 
 @DesignerComponent(
-    version = 25,
+    version = 26,
     description = "Tools_Sheet: bottom-sheet dialog ber-id (pakai Arrangement "
         + "sebagai konten), toast, dan notifikasi bar status Android. Sheet: "
         + "RegisterSheet (+SetSheetStyle) / ShowSimpleSheet -> ShowSheet / "
@@ -883,7 +883,7 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: Hapus notifikasi ber-id.")
+  @SimpleFunction(description = "SET: Hapus notifikasi ber-id.")
   public void CancelNotification(int id) {
     try {
       NotificationManager nm = (NotificationManager) context

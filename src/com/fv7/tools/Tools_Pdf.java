@@ -28,7 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 @DesignerComponent(
-    version = 1,
+    version = 2,
     description = "Tools_Pdf: baca PDF tanpa library luar (xref tabel/stream + "
         + "object stream, Flate/ASCII85/ASCIIHex/RunLength, ToUnicode, susunan "
         + "per baris) + render halaman jadi gambar via PdfRenderer. "
@@ -131,10 +131,11 @@ public class Tools_Pdf extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "Buka PDF (path/asset/file:). Hasil lewat "
+  @SimpleFunction(description = "Buka PDF (path/asset/file:/content:). Hasil lewat "
       + "PdfOpened(success, pageCount, title, author, message). PDF terkunci "
       + "(encrypted) = gagal + ErrorOccurred. Buka PDF lain otomatis menutup "
-      + "yang lama. Butuh izin tulis (buka 'Akses semua file' di Android 11+).")
+      + "yang lama. http: tidak didukung - unduh dulu pakai Download. "
+      + "Butuh izin tulis (buka 'Akses semua file' di Android 11+).")
   public void OpenPdf(String path) {
     final String p = Shared.clean(path);
     if (p.length() == 0) {
@@ -142,11 +143,9 @@ public class Tools_Pdf extends AndroidNonvisibleComponent
       PdfOpened(false, 0, "", "", "path kosong");
       return;
     }
-    if (p.regionMatches(true, 0, "content:", 0, 8)
-        || p.regionMatches(true, 0, "http://", 0, 7)
+    if (p.regionMatches(true, 0, "http://", 0, 7)
         || p.regionMatches(true, 0, "https://", 0, 8)) {
-      Shared.err(this, "Pdf", 0,
-          "content:/http: tidak didukung - unduh dulu pakai Download");
+      Shared.err(this, "Pdf", 0, "http: tidak didukung - unduh dulu pakai Download");
       PdfOpened(false, 0, "", "", "unduh dulu pakai Download");
       return;
     }
@@ -160,6 +159,10 @@ public class Tools_Pdf extends AndroidNonvisibleComponent
           return;
         }
         File f = resolvePdfFile(p);
+        if (Shared.isContentUri(p)) {
+          openPdfFromContent(p);
+          return;
+        }
         if (f == null || !f.isFile()) {
           Shared.err(Tools_Pdf.this, "Pdf", 0, "file tidak ada");
           PdfOpened(false, 0, "", "", "file tidak ada");
@@ -225,6 +228,98 @@ public class Tools_Pdf extends AndroidNonvisibleComponent
         }
       }
     });
+  }
+
+  /** Buka PDF dari content:// TANPA salinan cache: byte dibaca lewat
+   *  ContentResolver (untuk parser) + fd resolver (untuk PdfRenderer). */
+  private void openPdfFromContent(String p) {
+    InputStream in = null;
+    try {
+      android.net.Uri u = android.net.Uri.parse(p);
+      if (u == null) {
+        Shared.err(this, "Pdf", 0, "content tidak valid");
+        PdfOpened(false, 0, "", "", "content tidak valid");
+        return;
+      }
+      try {
+        in = context.getContentResolver().openInputStream(u);
+      } catch (Exception e) {
+        in = null;
+      }
+      if (in == null) {
+        Shared.err(this, "Pdf", 0, "content tidak bisa dibuka");
+        PdfOpened(false, 0, "", "", "content tidak bisa dibuka");
+        return;
+      }
+      byte[] data = Shared.readAll(in);
+      if (data == null || data.length == 0) {
+        Shared.err(this, "Pdf", 0, "content kosong / tidak terbaca");
+        PdfOpened(false, 0, "", "", "content kosong / tidak terbaca");
+        return;
+      }
+      PdfParser.Doc d = PdfParser.parse(data);
+      ParcelFileDescriptor fd = null;
+      try {
+        fd = context.getContentResolver().openFileDescriptor(u, "r");
+      } catch (Exception e) {
+        fd = null;
+      }
+      if (fd == null) {
+        Shared.err(this, "Pdf", 0, "content tidak bisa dibuka");
+        PdfOpened(false, 0, "", "", "content tidak bisa dibuka");
+        return;
+      }
+      PdfRenderer r = null;
+      try {
+        r = new PdfRenderer(fd);
+      } catch (Exception e) {
+        try {
+          fd.close();
+        } catch (Exception ex) {
+          // abaikan
+        }
+        throw e;
+      }
+      int n;
+      String title;
+      String author;
+      synchronized (docLock) {
+        closeLocked();
+        doc = d;
+        pfd = fd;
+        renderer = r;
+        n = d.pages.size();
+        title = d.title;
+        author = d.author;
+      }
+      final int fN = n;
+      final String fT = title;
+      final String fA = author;
+      try {
+        form.runOnUiThread(new Runnable() {
+          public void run() {
+            PdfOpened(true, fN, fT, fA, "OK");
+          }
+        });
+      } catch (Exception e) {
+        PdfOpened(true, fN, fT, fA, "OK");
+      }
+    } catch (Exception e) {
+      String m = e.getMessage();
+      if (m == null) {
+        m = "buka PDF gagal";
+      }
+      Shared.err(this, "Pdf", 0, m);
+      PdfOpened(false, 0, "", "", m);
+    } finally {
+      if (in != null) {
+        try {
+          in.close();
+        } catch (Exception e) {
+          // abaikan
+        }
+      }
+    }
   }
 
   @SimpleFunction(description = "Tutup PDF yang terbuka + lepas file descriptor "

@@ -34,7 +34,7 @@ import java.util.Map;
 import java.util.HashMap;
 
 @DesignerComponent(
-    version = 26,
+    version = 27,
     description = "Tools_Downloader: unduh paralel ber-id (pause/resume/cancel per id, "
         + "Started/ProgressChanged/Finished) + unduh batch list URL. Id dikelola "
         + "CreateDownloadId (atau CreateUniqueId Tools_Base). List id URUT PEMBUATAN "
@@ -1134,7 +1134,7 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
     return out;
   }
 
-  @SimpleProperty(description = "SET: Batalkan unduhan berjalan. File sebagian dihapus. "
+  @SimpleFunction(description = "SET: Batalkan unduhan berjalan. File sebagian dihapus. "
       + "Umpan balik via DownloadFinished(success=false). Tanpa event sendiri.")
   public void CancelDownload(int id) {
     cancelStatic(id);
@@ -1157,7 +1157,7 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: Jeda unduhan berjalan. Unduhan berhenti menulis, "
+  @SimpleFunction(description = "SET: Jeda unduhan berjalan. Unduhan berhenti menulis, "
       + "lanjut dari posisi sama saat Resume (BUKAN ulang dari 0). Verifikasi via "
       + "IsDownloadPaused / GetDownloadStatus (status jadi jeda). Tanpa feedback.")
   public void PauseDownload(int id) {
@@ -1173,7 +1173,7 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
     infoOf(id).status = "jeda";
   }
 
-  @SimpleProperty(description = "SET: Lanjutkan unduhan yang dijeda (lanjut dari posisi "
+  @SimpleFunction(description = "SET: Lanjutkan unduhan yang dijeda (lanjut dari posisi "
       + "jeda, tanpa unduh ulang). Verifikasi via IsDownloadPaused / GetDownloadStatus "
       + "(status kembali jalan). Tanpa feedback.")
   public void ResumeDownload(int id) {
