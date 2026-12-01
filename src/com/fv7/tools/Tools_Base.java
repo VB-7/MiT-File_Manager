@@ -638,7 +638,14 @@ public class Tools_Base extends AndroidNonvisibleComponent {
   @SimpleFunction(description = "Catatan update paket Tools (dibaca lewat blok, "
       + "karena panel info extension tidak bisa diubah manual).")
   public String GetWhatsNew() {
-    return "v35 2026-11-30: ANTI-CACHE + BLOK UNGU (breaking: 33 blok hijau "
+    return "v36 2026-12-01: ID KEBAL (logika dasar: id = alamat blok; aktif "
+        + "sejak registrasi, nonaktif HANYA via blok penghapus/Remove; "
+        + "selesai/error/pause/stop/cancel/dismiss TIDAK lagi menonaktifkan). "
+        + "Audio/Video/Task/Downloader/Sheet: id selesai/error tetap aktif, "
+        + "putar/ulang id yang sama langsung bisa tanpa Remove dulu "
+        + "(Video: blokir Play ulang hanya saat masih bunyi). "
+        + "Versi naik: Audio 27, Downloader 28, Sheet 27, Task 27, Video 27. "
+        + "v35 2026-11-30: ANTI-CACHE + BLOK UNGU (breaking: 33 blok hijau "
         + "jadi ungu, blok lama merah — pasang ulang). 33 blok perintah ber-id "
         + "hijau (@SimpleProperty) jadi ungu (@SimpleFunction): Audio/Video "
         + "Pause/Resume/Stop/Forward/Backward; Downloader Cancel/Pause/Resume; "

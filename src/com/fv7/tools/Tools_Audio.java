@@ -28,7 +28,7 @@ import java.util.Map;
 
 @UsesPermissions("android.permission.INTERNET")
 @DesignerComponent(
-    version = 26,
+    version = 27,
     description = "Tools_Audio: putar BANYAK audio ber-id (background, tanpa tampilan), kontrol "
         + "pause/resume/seek/maju/mundur, loop, volume. Satu id = satu audio, bisa jalan bareng. "
         + "Id dikelola CreateAudioId (atau CreateUniqueId Tools_Base). "
@@ -219,7 +219,6 @@ public class Tools_Audio extends AndroidNonvisibleComponent
     } catch (Exception e) {
       // abaikan
     }
-    Ids.setActive(Ids.AUDIO, id, false);
   }
 
   /** Hentikan + lepas id. Dipakai komponen + Tools_Base RemoveAudioId. */
@@ -381,10 +380,7 @@ public class Tools_Audio extends AndroidNonvisibleComponent
                   }
                   return;
                 }
-                synchronized (audioLock) {
-                  readies.put(Integer.valueOf(fId), Boolean.valueOf(false));
-                }
-                Ids.setActive(Ids.AUDIO, fId, false);
+                stopInternal(fId);
                 AudioFinished(fId);
                 updateTickState();
               }
@@ -392,13 +388,11 @@ public class Tools_Audio extends AndroidNonvisibleComponent
             mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
               public boolean onError(MediaPlayer p, int what, int extra) {
                 synchronized (audioLock) {
-                  if (players.get(Integer.valueOf(fId)) == p) {
-                    readies.put(Integer.valueOf(fId), Boolean.valueOf(false));
-                  } else {
+                  if (players.get(Integer.valueOf(fId)) != p) {
                     return true;
                   }
                 }
-                Ids.setActive(Ids.AUDIO, fId, false);
+                stopInternal(fId);
                 Shared.err(Tools_Audio.this, "Audio", fId,
                     "format tidak didukung / file rusak");
                 updateTickState();
@@ -435,7 +429,6 @@ public class Tools_Audio extends AndroidNonvisibleComponent
       }
       if (mp != null && ready && mp.isPlaying()) {
         mp.pause();
-        Ids.setActive(Ids.AUDIO, id, false);
         updateTickState();
       } else {
       }
@@ -637,8 +630,8 @@ public class Tools_Audio extends AndroidNonvisibleComponent
     return Ids.previousOf(Ids.AUDIO, id);
   }
 
-  @SimpleFunction(description = "True bila id audio ini sedang bunyi. False = jeda, "
-      + "berhenti, atau belum ada (bedakan jeda vs berhenti via IsAudioPaused).")
+  @SimpleFunction(description = "True bila id audio ini terdaftar (tetap aktif walau "
+      + "jeda, berhenti, selesai, atau error). False = belum ada / sudah dihapus via RemoveAudioId.")
   public boolean IsAudioIdActive(int id) {
     return Ids.isActive(Ids.AUDIO, id);
   }

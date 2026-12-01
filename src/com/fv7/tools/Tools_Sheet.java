@@ -40,7 +40,7 @@ import java.util.Map;
 import java.util.Set;
 
 @DesignerComponent(
-    version = 26,
+    version = 27,
     description = "Tools_Sheet: bottom-sheet dialog ber-id (pakai Arrangement "
         + "sebagai konten), toast, dan notifikasi bar status Android. Sheet: "
         + "RegisterSheet (+SetSheetStyle) / ShowSimpleSheet -> ShowSheet / "
@@ -319,7 +319,6 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
           if (s.silent) {
             forget(id);
           } else {
-            Ids.setActive(Ids.SHEET, id, false);
             SheetHidden(id);
           }
         }
@@ -565,7 +564,6 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
         public void run() {
           try {
             if (s.dialog == null || !s.dialog.isShowing()) {
-              Ids.setActive(Ids.SHEET, id, false);
               SheetHidden(id);
               return;
             }
@@ -994,8 +992,8 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
     return Ids.idsOf(Ids.SHEET);
   }
 
-  @SimpleFunction(description = "Id sheet yang sedang aktif/tampil (URUT PEMBUATAN). "
-      + "Beda dengan GetSheetIds yang mencatat semua yang terdaftar. "
+  @SimpleFunction(description = "Id sheet yang terdaftar (URUT PEMBUATAN). "
+      + "Termasuk yang sedang tidak tampil; kecuali yang sudah di-Remove. "
       + "Periksa 1 id via IsSheetIdActive.")
   public List<Integer> GetActiveSheetIds() {
     return Ids.activeIdsOf(Ids.SHEET);

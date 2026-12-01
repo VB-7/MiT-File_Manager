@@ -34,7 +34,7 @@ import java.util.Map;
 import java.util.HashMap;
 
 @DesignerComponent(
-    version = 27,
+    version = 28,
     description = "Tools_Downloader: unduh paralel ber-id (pause/resume/cancel per id, "
         + "Started/ProgressChanged/Finished) + unduh batch list URL. Id dikelola "
         + "CreateDownloadId (atau CreateUniqueId Tools_Base). List id URUT PEMBUATAN "
@@ -981,7 +981,6 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
     synchronized (lock) {
       downloads.remove(Integer.valueOf(op.id));
     }
-    Ids.setActive(Ids.DOWNLOAD, op.id, false);
     DlInfo fi = infoOf(op.id);
     fi.success = success;
     fi.savePath = path;
@@ -1169,7 +1168,6 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
       return;
     }
     op.paused = true;
-    Ids.setActive(Ids.DOWNLOAD, id, false);
     infoOf(id).status = "jeda";
   }
 
@@ -1261,7 +1259,6 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
       }
     }
     cancelStatic(id);
-    Ids.setActive(Ids.DOWNLOAD, id, false);
     Download(u, fn, folder, id);
   }
 
@@ -1304,8 +1301,8 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
     return Ids.idsOf(Ids.DOWNLOAD);
   }
 
-  @SimpleFunction(description = "Id unduhan yang sedang jalan (URUT PEMBUATAN). "
-      + "Yang dijeda TIDAK masuk sini.")
+  @SimpleFunction(description = "Id unduhan yang terdaftar (URUT PEMBUATAN). "
+      + "Termasuk yang dijeda/selesai/gagal; kecuali yang sudah di-Remove.")
   public List<Integer> GetActiveDownloadIds() {
     return Ids.activeIdsOf(Ids.DOWNLOAD);
   }
@@ -1332,8 +1329,8 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
     return Ids.previousOf(Ids.DOWNLOAD, id);
   }
 
-  @SimpleFunction(description = "True bila id unduhan ini sedang jalan (tidak dijeda). "
-      + "Bedakan jeda vs berhenti via IsDownloadPaused.")
+  @SimpleFunction(description = "True bila id unduhan ini terdaftar (tetap aktif walau "
+      + "jeda/selesai/gagal/batal). False = belum ada / sudah dihapus via RemoveDownloadId.")
   public boolean IsDownloadIdActive(int id) {
     return Ids.isActive(Ids.DOWNLOAD, id);
   }

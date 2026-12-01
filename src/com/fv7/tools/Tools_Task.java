@@ -35,7 +35,7 @@ import java.util.Map;
 import java.util.Set;
 
 @DesignerComponent(
-    version = 26,
+    version = 27,
     description = "Tools_Task: penjadwal full-stack ber-id. Tugas dalam-aplikasi "
         + "(sekali/berulang/terjadwal) + alarm sistem via AlarmManager (buka "
         + "aplikasi saat bunyi) + notifikasi ongoing + wake-lock + variabel/extra "
@@ -137,17 +137,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
   }
 
   private static void updateActive(int id) {
-    boolean on = false;
-    synchronized (lock) {
-      Task t = tasks.get(Integer.valueOf(id));
-      if (t != null && ("jalan".equals(t.status) || "jeda".equals(t.status))) {
-        on = true;
-      }
-      if (alarms.containsKey(Integer.valueOf(id))) {
-        on = true;
-      }
-    }
-    Ids.setActive(Ids.TASK, id, on);
+    Ids.setActive(Ids.TASK, id, true);
   }
 
   private static SharedPreferences prefs(Context ctx) {
@@ -398,7 +388,8 @@ public class Tools_Task extends AndroidNonvisibleComponent
     return Ids.previousOf(Ids.TASK, id);
   }
 
-  @SimpleFunction(description = "True bila id tugas ini aktif (jalan/jeda/alarm terpasang).")
+  @SimpleFunction(description = "True bila id tugas ini terdaftar (tetap aktif walau "
+      + "selesai/batal/error). False = belum ada / sudah dihapus via RemoveTaskId.")
   public boolean IsTaskIdActive(int id) {
     return Ids.isActive(Ids.TASK, id);
   }

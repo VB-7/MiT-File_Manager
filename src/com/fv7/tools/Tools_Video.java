@@ -38,7 +38,7 @@ import java.util.Map;
 
 @UsesPermissions("android.permission.INTERNET")
 @DesignerComponent(
-    version = 26,
+    version = 27,
     description = "Tools_Video: putar BANYAK video ber-id di dalam layout (Arrangement MIT / dinamis), "
         + "kontrol ala VLC (pause/resume/seek/maju/mundur/double-tap), loop, volume. "
         + "Satu id = satu video, bisa jalan bareng. Id dikelola CreateVideoId (atau "
@@ -268,9 +268,15 @@ public class Tools_Video extends AndroidNonvisibleComponent
               old = views.get(Integer.valueOf(id));
             }
             if (old != null) {
-              if (Ids.isActive(Ids.VIDEO, id)) {
+              boolean busy = false;
+              try {
+                busy = old.isPlaying();
+              } catch (Exception e) {
+                busy = false;
+              }
+              if (busy) {
                 Shared.err(Tools_Video.this, "Video", id, "ID " + id + " masih main "
-                    + "(tunggu selesai / Pause / Stop dulu)");
+                    + "(Pause / Stop dulu)");
                 return;
               }
               try {
@@ -285,7 +291,6 @@ public class Tools_Video extends AndroidNonvisibleComponent
                   readies.remove(Integer.valueOf(id));
                 }
               }
-              Ids.setActive(Ids.VIDEO, id, false);
             }
             VideoView vv;
             synchronized (videoLock) {
@@ -322,7 +327,6 @@ public class Tools_Video extends AndroidNonvisibleComponent
             synchronized (videoLock) {
               readies.put(Integer.valueOf(id), Boolean.valueOf(false));
             }
-            Ids.setActive(Ids.VIDEO, id, false);
             String sv = Shared.clean(path);
             if (sv.length() == 0) {
               Ids.unregister(Ids.VIDEO, id);
@@ -445,7 +449,6 @@ public class Tools_Video extends AndroidNonvisibleComponent
         synchronized (videoLock) {
           readies.put(Integer.valueOf(id), Boolean.valueOf(false));
         }
-        Ids.setActive(Ids.VIDEO, id, false);
         VideoFinished(id);
         updateTickState();
       }
@@ -459,7 +462,6 @@ public class Tools_Video extends AndroidNonvisibleComponent
             return true;
           }
         }
-        Ids.setActive(Ids.VIDEO, id, false);
         Shared.err(Tools_Video.this, "Video", id,
             "format tidak didukung / file rusak");
         updateTickState();
@@ -494,7 +496,6 @@ public class Tools_Video extends AndroidNonvisibleComponent
               } else {
                 if (vv.isPlaying()) {
                   vv.pause();
-                  Ids.setActive(Ids.VIDEO, id, false);
                 } else {
                   vv.start();
                   Ids.setActive(Ids.VIDEO, id, true);
@@ -542,7 +543,6 @@ public class Tools_Video extends AndroidNonvisibleComponent
       VideoView vv = viewOf(id);
       if (vv != null && readyOf(id) && vv.isPlaying()) {
         vv.pause();
-        Ids.setActive(Ids.VIDEO, id, false);
         updateTickState();
       } else {
       }
@@ -590,7 +590,6 @@ public class Tools_Video extends AndroidNonvisibleComponent
           mps.remove(Integer.valueOf(id));
           mutedPrev.remove(Integer.valueOf(id));
         }
-        Ids.setActive(Ids.VIDEO, id, false);
         updateTickState();
       } else {
       }
@@ -788,8 +787,8 @@ public class Tools_Video extends AndroidNonvisibleComponent
     return Ids.idsOf(Ids.VIDEO);
   }
 
-  @SimpleFunction(description = "Id video yang sedang main (URUT PEMBUATAN). "
-      + "Yang dijeda/berhenti TIDAK masuk sini.")
+  @SimpleFunction(description = "Id video yang terdaftar (URUT PEMBUATAN). "
+      + "Termasuk yang dijeda/selesai; kecuali yang sudah di-Remove.")
   public List<Integer> GetActiveVideoIds() {
     return Ids.activeIdsOf(Ids.VIDEO);
   }
@@ -816,8 +815,8 @@ public class Tools_Video extends AndroidNonvisibleComponent
     return Ids.previousOf(Ids.VIDEO, id);
   }
 
-  @SimpleFunction(description = "True bila id video ini sedang main. False = jeda, "
-      + "berhenti, atau belum ada (bedakan jeda vs berhenti via IsVideoPaused).")
+  @SimpleFunction(description = "True bila id video ini terdaftar (tetap aktif walau "
+      + "jeda/berhenti/selesai/error). False = belum ada / sudah dihapus via RemoveVideoId.")
   public boolean IsVideoIdActive(int id) {
     return Ids.isActive(Ids.VIDEO, id);
   }
