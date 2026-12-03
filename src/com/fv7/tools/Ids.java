@@ -27,6 +27,7 @@ public final class Ids {
   public static final String LAYOUT = "Layout";
   public static final String SHEET = "Sheet";
   public static final String SLIDER = "Slider";
+  public static final String SCROLL = "Scroll";
   public static final String TASK = "Task";
   public static final String WEBVIEW = "Webview";
   public static final String PDFVIEW = "PdfView";
@@ -49,6 +50,7 @@ public final class Ids {
     sets.put(LAYOUT, new LinkedHashSet<Integer>());
     sets.put(SHEET, new LinkedHashSet<Integer>());
     sets.put(SLIDER, new LinkedHashSet<Integer>());
+    sets.put(SCROLL, new LinkedHashSet<Integer>());
     sets.put(TASK, new LinkedHashSet<Integer>());
     sets.put(WEBVIEW, new LinkedHashSet<Integer>());
     sets.put(PDFVIEW, new LinkedHashSet<Integer>());
@@ -61,6 +63,7 @@ public final class Ids {
     actives.put(LAYOUT, new LinkedHashSet<Integer>());
     actives.put(SHEET, new LinkedHashSet<Integer>());
     actives.put(SLIDER, new LinkedHashSet<Integer>());
+    actives.put(SCROLL, new LinkedHashSet<Integer>());
     actives.put(TASK, new LinkedHashSet<Integer>());
     actives.put(WEBVIEW, new LinkedHashSet<Integer>());
     actives.put(PDFVIEW, new LinkedHashSet<Integer>());
@@ -72,6 +75,7 @@ public final class Ids {
     currents.put(LAYOUT, Integer.valueOf(-1));
     currents.put(SHEET, Integer.valueOf(-1));
     currents.put(SLIDER, Integer.valueOf(-1));
+    currents.put(SCROLL, Integer.valueOf(-1));
     currents.put(TASK, Integer.valueOf(-1));
     currents.put(WEBVIEW, Integer.valueOf(-1));
     currents.put(PDFVIEW, Integer.valueOf(-1));
@@ -89,6 +93,7 @@ public final class Ids {
         && !AUDIO.equals(type) && !VIDEO.equals(type)
         && !CORE.equals(type) && !LAYOUT.equals(type)
         && !SHEET.equals(type) && !SLIDER.equals(type)
+        && !SCROLL.equals(type)
         && !TASK.equals(type) && !WEBVIEW.equals(type)
         && !PDFVIEW.equals(type);
   }
@@ -156,6 +161,7 @@ public final class Ids {
     sets.get(LAYOUT).remove(k);
     sets.get(SHEET).remove(k);
     sets.get(SLIDER).remove(k);
+    sets.get(SCROLL).remove(k);
     sets.get(TASK).remove(k);
     sets.get(WEBVIEW).remove(k);
     sets.get(PDFVIEW).remove(k);
@@ -168,6 +174,7 @@ public final class Ids {
     actives.get(LAYOUT).remove(k);
     actives.get(SHEET).remove(k);
     actives.get(SLIDER).remove(k);
+    actives.get(SCROLL).remove(k);
     actives.get(TASK).remove(k);
     actives.get(WEBVIEW).remove(k);
     actives.get(PDFVIEW).remove(k);
@@ -179,6 +186,7 @@ public final class Ids {
     fixCurrent(LAYOUT);
     fixCurrent(SHEET);
     fixCurrent(SLIDER);
+    fixCurrent(SCROLL);
     fixCurrent(TASK);
     fixCurrent(WEBVIEW);
     fixCurrent(PDFVIEW);
@@ -271,6 +279,7 @@ public final class Ids {
         && !sets.get(AUDIO).contains(k) && !sets.get(VIDEO).contains(k)
         && !sets.get(CORE).contains(k) && !sets.get(LAYOUT).contains(k)
         && !sets.get(SHEET).contains(k) && !sets.get(SLIDER).contains(k)
+        && !sets.get(SCROLL).contains(k)
         && !sets.get(TASK).contains(k) && !sets.get(WEBVIEW).contains(k)
         && !sets.get(PDFVIEW).contains(k)
         && !sets.get(RESERVED).contains(k)) {

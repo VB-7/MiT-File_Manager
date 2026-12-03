@@ -3,38 +3,36 @@ package com.fv7.tools.helpers;
 import com.google.appinventor.components.common.OptionList;
 
 /**
- * Pilihan penyedia AdBlock (Rule). Urutan = relevansi.
- * Nilai = kunci nama (URL dipetakan di Tools_AdBlock; tampil nama, bukan link).
+ * Pilihan penyedia AdBlock (Rules/network).
+ * HANYA filter-list pemblokir jaringan (dibuktikan isi 2026-12-03):
+ * EasyList 54k rule, UBOFilters, AdGuardBase 22k, EasyPrivacy 56k,
+ * OISDBig 212k (||domain^), URLhausMalware 115k, UBOBadware, UBOPrivacy,
+ * UBOResourceAbuse, AntiAdblockKiller, ABPWarningRemoval,
+ * AdGuardMobile (mobile ad networks), FanboyIndian, AdGuardTurkish,
+ * AdGuardRussian, ABPindo, EasyGermany.
+ * Hosts-file murni & daftar kosmetik/pengecualian TIDAK ada di sini.
+ * UBOAnnoyances DIBUANG (filenya cuma !#include, 0 aturan).
+ * "Semua" = semua penyedia Rules ini.
  */
 public enum AdBlockProviderRule implements OptionList<String> {
   Semua("Semua"),
   EasyList("EasyList"),
   UBOFilters("UBOFilters"),
   AdGuardBase("AdGuardBase"),
-  IDMFilters("IDMFilters"),
-  ABPindo("ABPindo"),
   EasyPrivacy("EasyPrivacy"),
-  AntiAdblockKiller("AntiAdblockKiller"),
-  FuckFuckAdblock("FuckFuckAdblock"),
-  AdGuardMobile("AdGuardMobile"),
+  OISDBig("OISDBig"),
+  URLhausMalware("URLhausMalware"),
   UBOBadware("UBOBadware"),
   UBOPrivacy("UBOPrivacy"),
   UBOResourceAbuse("UBOResourceAbuse"),
-  URLhausMalware("URLhausMalware"),
+  AntiAdblockKiller("AntiAdblockKiller"),
+  ABPWarningRemoval("ABPWarningRemoval"),
+  AdGuardMobile("AdGuardMobile"),
+  ABPindo("ABPindo"),
+  FanboyIndian("FanboyIndian"),
   AdGuardTurkish("AdGuardTurkish"),
   AdGuardRussian("AdGuardRussian"),
-  FanboyIndian("FanboyIndian"),
-  EasyGermany("EasyGermany"),
-  OISDBig("OISDBig"),
-  ABPWarningRemoval("ABPWarningRemoval"),
-  UBOUnbreak("UBOUnbreak"),
-  AdGuardAnnoyances("AdGuardAnnoyances"),
-  FanboyAnnoyance("FanboyAnnoyance"),
-  UBOAnnoyances("UBOAnnoyances"),
-  FanboyCookie("FanboyCookie"),
-  PeterLowe("PeterLowe"),
-  PeterLoweNoHtml("PeterLoweNoHtml"),
-  OneHostsLite("OneHostsLite");
+  EasyGermany("EasyGermany");
 
   private final String value;
 

@@ -3,38 +3,19 @@ package com.fv7.tools.helpers;
 import com.google.appinventor.components.common.OptionList;
 
 /**
- * Pilihan penyedia AdBlock (Cosmetic). Urutan = relevansi.
- * Nilai = kunci nama (URL dipetakan di Tools_AdBlock; tampil nama, bukan link).
+ * Pilihan penyedia AdBlock (Cosmetic/##).
+ * HANYA daftar annoyance/cookie/popup (dibuktikan isi 2026-12-03):
+ * AdGuardAnnoyances 53k cosmetic, FanboyAnnoyance 50k,
+ * FanboyCookie 23k, FuckFuckAdblock (popup + anti-adblock bypass).
+ * UBOAnnoyances DIBUANG (filenya cuma 10 baris !#include, 0 aturan).
+ * "Semua" = semua penyedia Cosmetic ini (4 sumber).
  */
 public enum AdBlockProviderCosmetic implements OptionList<String> {
   Semua("Semua"),
   AdGuardAnnoyances("AdGuardAnnoyances"),
   FanboyAnnoyance("FanboyAnnoyance"),
-  UBOAnnoyances("UBOAnnoyances"),
   FanboyCookie("FanboyCookie"),
-  ABPWarningRemoval("ABPWarningRemoval"),
-  EasyList("EasyList"),
-  UBOFilters("UBOFilters"),
-  AdGuardBase("AdGuardBase"),
-  IDMFilters("IDMFilters"),
-  ABPindo("ABPindo"),
-  EasyPrivacy("EasyPrivacy"),
-  AntiAdblockKiller("AntiAdblockKiller"),
-  FuckFuckAdblock("FuckFuckAdblock"),
-  AdGuardMobile("AdGuardMobile"),
-  UBOBadware("UBOBadware"),
-  UBOPrivacy("UBOPrivacy"),
-  UBOResourceAbuse("UBOResourceAbuse"),
-  URLhausMalware("URLhausMalware"),
-  AdGuardTurkish("AdGuardTurkish"),
-  AdGuardRussian("AdGuardRussian"),
-  FanboyIndian("FanboyIndian"),
-  EasyGermany("EasyGermany"),
-  OISDBig("OISDBig"),
-  UBOUnbreak("UBOUnbreak"),
-  PeterLowe("PeterLowe"),
-  PeterLoweNoHtml("PeterLoweNoHtml"),
-  OneHostsLite("OneHostsLite");
+  FuckFuckAdblock("FuckFuckAdblock");
 
   private final String value;
 

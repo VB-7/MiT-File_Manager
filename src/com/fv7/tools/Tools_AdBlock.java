@@ -42,11 +42,12 @@ import java.util.List;
 import java.util.Set;
 
 @DesignerComponent(
-    version = 12,
+    version = 13,
     description = "(Digabung ke Tools_Webview: proyek baru cukup pakai Tools_Webview. Komponen ini dipertahankan agar proyek lama tetap jalan.) Tools_AdBlock: mesin AdBlock AUTO ala 1DM — banyak list beda "
         + "tipe dipakai SEKALIGUS dalam satu mesin gabungan (bukan per-id). "
-        + "Sumber bawaan 27 URL (EasyList, uAssets, AdGuard, Fanboy, ABPindo, "
-        + "oisd, 1Hosts, yoyo, anti-adblock). Download + parse + pisah ke 4 "
+        + "Sumber bawaan 26 URL (EasyList, uAssets, AdGuard, Fanboy, ABPindo, "
+        + "oisd, 1Hosts, yoyo, anti-adblock; UBOAnnoyances dibuang karena "
+        + "isinya cuma !#include tanpa aturan). Download + parse + pisah ke 4 "
         + "ember OTOMATIS: hosts, network rules, whitelist (@@), cosmetic (##). "
         + "Event AdBlockUpdated membawa var TERPISAH yang sudah tersaring — "
         + "var adhost = pasti host, tidak campur rules. Keluaran teks newline "
@@ -116,7 +117,6 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
     "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-online.txt",
     "https://filters.adtidy.org/extension/ublock/filters/14.txt",
     "https://secure.fanboy.co.nz/fanboy-annoyance.txt",
-    "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances.txt",
     "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt",
     "https://badmojr.github.io/1Hosts/Lite/hosts.txt",
     "https://secure.fanboy.co.nz/fanboy-indian.txt",
@@ -140,6 +140,45 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
     "ABPindo", "EasyGermany", "FuckFuckAdblock"
   };
 
+  // Partisi TEPAT per fungsi (riset isi 2026-12-03, lihat src/ADBLOCK_SOURCES.md).
+  // Tiap kunci muncul di TEPAT SATU tipe (fungsi primernya). UBOAnnoyances
+  // DIBUANG dari partisi (filenya cuma !#include, 0 aturan) tapi URL-nya
+  // tetap dipetakan di providerUrl demi kompatibilitas pilihan lama.
+  public static final String[] HOST_PROVIDER_KEYS = {
+    "PeterLowe", "PeterLoweNoHtml", "OneHostsLite"
+  };
+  public static final String[] RULE_PROVIDER_KEYS = {
+    "EasyList", "UBOFilters", "AdGuardBase", "EasyPrivacy",
+    "OISDBig", "URLhausMalware", "UBOBadware", "UBOPrivacy",
+    "UBOResourceAbuse", "AntiAdblockKiller", "ABPWarningRemoval",
+    "AdGuardMobile", "ABPindo", "FanboyIndian", "AdGuardTurkish",
+    "AdGuardRussian", "EasyGermany"
+  };
+  public static final String[] WHITE_PROVIDER_KEYS = {
+    "UBOUnbreak", "IDMFilters"
+  };
+  public static final String[] COSMETIC_PROVIDER_KEYS = {
+    "AdGuardAnnoyances", "FanboyAnnoyance", "FanboyCookie",
+    "FuckFuckAdblock"
+  };
+
+  /** Daftar kunci "Semua" untuk tipe (partisi tepat, bukan semua 27). */
+  public static String[] allKeysFor(String type) {
+    if ("host".equals(type)) {
+      return HOST_PROVIDER_KEYS;
+    }
+    if ("rule".equals(type)) {
+      return RULE_PROVIDER_KEYS;
+    }
+    if ("white".equals(type)) {
+      return WHITE_PROVIDER_KEYS;
+    }
+    if ("cosmetic".equals(type)) {
+      return COSMETIC_PROVIDER_KEYS;
+    }
+    return ALL_PROVIDER_KEYS;
+  }
+
   /** True bila kunci = pilihan "Semua penyedia". */
   public static boolean isAllProviders(String key) {
     if (key == null) {
@@ -149,7 +188,7 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
     return k.equalsIgnoreCase("semua") || k.equalsIgnoreCase("all");
   }
 
-  /** Kunci langganan tersimpan untuk tipe (mendukung multi via newline; "Semua" = semua). */
+  /** Kunci langganan tersimpan untuk tipe (mendukung multi via newline; "Semua" = semua kunci TIPE ini). */
   public static ArrayList<String> keysForSet(String type) {
     ArrayList<String> out = new ArrayList<String>();
     try {
@@ -172,8 +211,9 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
       }
       if (semua) {
         out.clear();
-        for (int i = 0; i < ALL_PROVIDER_KEYS.length; i = i + 1) {
-          out.add(ALL_PROVIDER_KEYS[i]);
+        String[] keys = allKeysFor(type);
+        for (int i = 0; i < keys.length; i = i + 1) {
+          out.add(keys[i]);
         }
       }
     } catch (Exception e) {
@@ -1291,11 +1331,12 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
     final String storeVal;
     if (isAllProviders(key)) {
       StringBuilder sb = new StringBuilder();
-      for (int i = 0; i < ALL_PROVIDER_KEYS.length; i = i + 1) {
+      String[] keys = allKeysFor(type);
+      for (int i = 0; i < keys.length; i = i + 1) {
         if (i > 0) {
           sb.append('\n');
         }
-        sb.append(ALL_PROVIDER_KEYS[i]);
+        sb.append(keys[i]);
       }
       storeVal = sb.toString();
     } else if (providerUrl(key).length() == 0) {
@@ -2619,13 +2660,13 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
   }
 
   @SimpleProperty(description = "Sumber download aktif (list URL). Bawaan = "
-      + "27 URL bila belum di-custom.")
+      + "26 URL bila belum di-custom.")
   public List<String> AdBlockSources() {
     return activeSources();
   }
 
   @SimpleProperty(description = "SET hijau: ganti sumber download (list ATAU "
-      + "teks multi-separator \",\"/newline/\";\"). Kosong = kembali ke 27 "
+      + "teks multi-separator \",\"/newline/\";\"). Kosong = kembali ke 26 "
       + "bawaan. Lalu panggil RefreshAdBlock.")
   public void AdBlockSources(Object sources) {
     try {
@@ -3037,8 +3078,9 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
 
   // ================= blok: langganan per-tipe (tanpa id) =================
 
-  @SimpleFunction(description = "CALL: pasang langganan Host. Pilih SATU " +
-      "penyedia ATAU Semua (= semua penyedia sekaligus). Interval opsional, " +
+  @SimpleFunction(description = "CALL: pasang langganan Host (daftar domain " +
+      "format hosts: PeterLowe, PeterLoweNoHtml, OneHostsLite). Pilih SATU " +
+      "ATAU Semua (= ketiga sumber host ini). Interval opsional, " +
       "kosong = Auto. Sekali set = semua webview otomatis terlindungi. " +
       "Event GotAdBlockHost opsional (tak wajib dipasang).")
   public void SetAdBlockHost(@Options(AdBlockProviderHost.class) String provider,
@@ -3046,24 +3088,30 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
     requestTypeSet(this, "host", provider, interval);
   }
 
-  @SimpleFunction(description = "CALL: pasang langganan Rules. Pilih SATU " +
-      "penyedia ATAU Semua (= semua penyedia sekaligus). Interval opsional, " +
+  @SimpleFunction(description = "CALL: pasang langganan Rules jaringan " +
+      "(EasyList, UBOFilters, AdGuardBase, EasyPrivacy, OISDBig, " +
+      "URLhausMalware, UBOBadware, UBOPrivacy, UBOResourceAbuse, " +
+      "AntiAdblockKiller, ABPWarningRemoval, AdGuardMobile, ABPindo, " +
+      "FanboyIndian, AdGuardTurkish, AdGuardRussian, EasyGermany). " +
+      "Pilih SATU ATAU Semua (= semua rules ini). Interval opsional, " +
       "kosong = Auto. Event GotAdBlockRules opsional.")
   public void SetAdBlockRules(@Options(AdBlockProviderRule.class) String provider,
       @Options(AdBlockInterval.class) String interval) {
     requestTypeSet(this, "rule", provider, interval);
   }
 
-  @SimpleFunction(description = "CALL: pasang langganan Whitelist. Pilih " +
-      "SATU penyedia ATAU Semua (= semua penyedia sekaligus). Interval " +
-      "opsional, kosong = Auto. Event GotAdBlockWhite opsional.")
+  @SimpleFunction(description = "CALL: pasang langganan Whitelist " +
+      "pengecualian @@ (UBOUnbreak, IDMFilters). Pilih SATU ATAU Semua " +
+      "(= kedua sumber white ini). Interval opsional, kosong = Auto. " +
+      "Event GotAdBlockWhite opsional.")
   public void SetAdBlockWhite(@Options(AdBlockProviderWhite.class) String provider,
       @Options(AdBlockInterval.class) String interval) {
     requestTypeSet(this, "white", provider, interval);
   }
 
-  @SimpleFunction(description = "CALL: pasang langganan Cosmetic. Pilih " +
-      "SATU penyedia ATAU Semua (= semua penyedia sekaligus). Interval " +
+  @SimpleFunction(description = "CALL: pasang langganan Cosmetic ## " +
+      "(AdGuardAnnoyances, FanboyAnnoyance, FanboyCookie, FuckFuckAdblock). " +
+      "Pilih SATU ATAU Semua (= keempat sumber cosmetic ini). Interval " +
       "opsional, kosong = Auto. Event GotAdBlockCosmetic opsional.")
   public void SetAdBlockCosmetic(@Options(AdBlockProviderCosmetic.class) String provider,
       @Options(AdBlockInterval.class) String interval) {

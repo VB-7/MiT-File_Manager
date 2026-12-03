@@ -89,7 +89,7 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 12,
+    version = 13,
     description = "Tools_Webview: webview ber-id ala Sunny Gupta v13 (blueprint "
         + "dicuri + disempurnakan, bukan fork). ID NUMBER dua arah (masuk/keluar "
         + "number, tanpa +0), simpan URUT PEMBUATAN + Current/Previous/First/"
@@ -2452,7 +2452,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleProperty(description = "Sumber download aktif (list URL). Bawaan = "
-      + "27 URL bila belum di-custom.")
+      + "26 URL bila belum di-custom.")
   public List<String> AdBlockSources() {
     return Tools_AdBlock.activeSources();
   }
@@ -2464,7 +2464,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleProperty(description = "SET hijau: ganti sumber download (list ATAU "
-      + "teks multi-separator \",\"/newline/\";\"). Kosong = kembali ke 27 "
+      + "teks multi-separator \",\"/newline/\";\"). Kosong = kembali ke 26 "
       + "bawaan. Lalu panggil RefreshAdBlock.")
   public void AdBlockSources(Object sources) {
     try {
@@ -2834,8 +2834,9 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     return Tools_AdBlock.hostWhitelisted(h);
   }
 
-  @SimpleFunction(description = "CALL: pasang langganan Host. Pilih SATU " +
-      "penyedia ATAU Semua (= semua penyedia sekaligus). Interval opsional, " +
+  @SimpleFunction(description = "CALL: pasang langganan Host (daftar domain " +
+      "format hosts: PeterLowe, PeterLoweNoHtml, OneHostsLite). Pilih SATU " +
+      "ATAU Semua (= ketiga sumber host ini). Interval opsional, " +
       "kosong = Auto. Sekali set = semua webview otomatis terlindungi. " +
       "Event GotAdBlockHost opsional (tak wajib dipasang).")
   public void SetAdBlockHost(@Options(AdBlockProviderHost.class) String provider,
@@ -2843,24 +2844,30 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     Tools_AdBlock.requestTypeSet(this, "host", provider, interval);
   }
 
-  @SimpleFunction(description = "CALL: pasang langganan Rules. Pilih SATU " +
-      "penyedia ATAU Semua (= semua penyedia sekaligus). Interval opsional, " +
+  @SimpleFunction(description = "CALL: pasang langganan Rules jaringan " +
+      "(EasyList, UBOFilters, AdGuardBase, EasyPrivacy, OISDBig, " +
+      "URLhausMalware, UBOBadware, UBOPrivacy, UBOResourceAbuse, " +
+      "AntiAdblockKiller, ABPWarningRemoval, AdGuardMobile, ABPindo, " +
+      "FanboyIndian, AdGuardTurkish, AdGuardRussian, EasyGermany). " +
+      "Pilih SATU ATAU Semua (= semua rules ini). Interval opsional, " +
       "kosong = Auto. Event GotAdBlockRules opsional.")
   public void SetAdBlockRules(@Options(AdBlockProviderRule.class) String provider,
       @Options(AdBlockInterval.class) String interval) {
     Tools_AdBlock.requestTypeSet(this, "rule", provider, interval);
   }
 
-  @SimpleFunction(description = "CALL: pasang langganan Whitelist. Pilih " +
-      "SATU penyedia ATAU Semua (= semua penyedia sekaligus). Interval " +
-      "opsional, kosong = Auto. Event GotAdBlockWhite opsional.")
+  @SimpleFunction(description = "CALL: pasang langganan Whitelist " +
+      "pengecualian @@ (UBOUnbreak, IDMFilters). Pilih SATU ATAU Semua " +
+      "(= kedua sumber white ini). Interval opsional, kosong = Auto. " +
+      "Event GotAdBlockWhite opsional.")
   public void SetAdBlockWhite(@Options(AdBlockProviderWhite.class) String provider,
       @Options(AdBlockInterval.class) String interval) {
     Tools_AdBlock.requestTypeSet(this, "white", provider, interval);
   }
 
-  @SimpleFunction(description = "CALL: pasang langganan Cosmetic. Pilih " +
-      "SATU penyedia ATAU Semua (= semua penyedia sekaligus). Interval " +
+  @SimpleFunction(description = "CALL: pasang langganan Cosmetic ## " +
+      "(AdGuardAnnoyances, FanboyAnnoyance, FanboyCookie, FuckFuckAdblock). " +
+      "Pilih SATU ATAU Semua (= keempat sumber cosmetic ini). Interval " +
       "opsional, kosong = Auto. Event GotAdBlockCosmetic opsional.")
   public void SetAdBlockCosmetic(@Options(AdBlockProviderCosmetic.class) String provider,
       @Options(AdBlockInterval.class) String interval) {
