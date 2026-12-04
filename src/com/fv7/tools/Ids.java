@@ -401,7 +401,7 @@ public final class Ids {
     }
     return -1;
   }
-}
+
   /**
    * Id ACAK 1000..999999999, MURNI (tidak disimpan, tidak direservasi).
    * Manual 1..999 (blok math) aman tak bertabrakan. Bisa saja sama dengan
@@ -410,3 +410,4 @@ public final class Ids {
   public static int randomId() {
     return 1000 + (int) (Math.random() * 999999000);
   }
+}
