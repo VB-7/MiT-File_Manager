@@ -25,16 +25,19 @@ import com.fv7.tools.helpers.TimeUnit;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 
 @DesignerComponent(
-    version = 29,
+    version = 31,
     description = "Fondasi Tools: id pool global + util Tag untuk id komponen "
         + "LUAR (auto-konversi teks angka: \"5\" = 5) + util dasar (JSON, URI, "
-        + "waktu, byte, mime). Butuh id? CreateUniqueId (global, reservasi "
-        + "otomatis). Id komponen luar? RegisterTagId (catat) / CreateTagId "
-        + "(buatkan). Angka cepat tanpa booking? SuggestId (tanpa reservasi, "
-        + "JANGAN dipakai dua tempat). Id per tipe (Download/Image/dll) ada "
+        + "waktu, byte, mime). Butuh id acak murni? CreateUniqueId (acak "
+        + "1000..999999999, tanpa simpan) / CreateSuggestedUniqueId (acak + "
+        + "banding list UniqueIds). Id komponen luar? RegisterUniqueTagId (catat, "
+        + "tag dulu) / CreateUniqueTagId (buatkan acak + simpan) / "
+        + "CreateSuggestedUniqueTagId (acak + banding isi tag + simpan). "
+        + "Id per tipe (Download/Image/dll) ada "
         + "di komponen pemiliknya masing-masing, bukan di sini. Konvensi "
         + "awalan: Is = boolean (colok ke if), Call = async + hasil lewat "
         + "event, Set = tanpa feedback, Get = nilai balik sinkron. Izin generik "
@@ -70,38 +73,42 @@ public class Tools_Base extends AndroidNonvisibleComponent {
 
   // ================= ID POOL (global) =================
 
-  @SimpleFunction(description = "Buat id unik global baru (Number, reservasi otomatis). "
-      + "Siap pakai ke blok Call... pemiliknya (Download/Image/Audio/Video/dll; "
-      + "reservasi otomatis diadopsi). Urutan pembuatan = urutan list.")
+  @SimpleFunction(description = "BUAT: id unik ACAK 1000..999999999, MURNI (tidak disimpan, "
+      + "tidak direservasi). Input: tidak ada. Hasil: number — langsung dicolok ke blok "
+      + "pemiliknya; angka SAMA dengan id tersimpan di tempat lain mungkin saja keluar "
+      + "(acak murni). Manual 1..999 (blok math) AMAN tak bertabrakan (mulai dari 1000).")
   public int CreateUniqueId() {
-    int id = Ids.createUnique();
-    if (id < 1) {
-      Shared.err(this, "Id", 0, "gagal buat id");
+    return Ids.randomId();
+  }
+
+  @SimpleFunction(description = "BUAT: id unik ACAK 1000..999999999 yang dibandingkan dulu "
+      + "dengan list. Input: UniqueIds (list number, mis. [123, 321]; string '123' ikut "
+      + "dibandingkan, teks acak diabaikan tanpa error). Hasil: number — dijamin beda dari "
+      + "semua isi list (sama = ganti lagi; beda = return; list kosong = langsung return). "
+      + "Tidak disimpan. Beda dengan CreateUniqueId yang sekali jalan tanpa banding.")
+  public int CreateSuggestedUniqueId(YailList uniqueIds) {
+    HashSet<Integer> taken = new HashSet<Integer>();
+    if (uniqueIds != null) {
+      Object[] arr = uniqueIds.toArray();
+      for (int i = 0; i < arr.length; i = i + 1) {
+        int n = TagIds.toId(arr[i]);
+        if (n >= 1000) {
+          taken.add(Integer.valueOf(n));
+        }
+      }
+    }
+    if (taken.isEmpty()) {
+      return Ids.randomId();
+    }
+    int id = Ids.randomId();
+    while (taken.contains(Integer.valueOf(id))) {
+      id = Ids.randomId();
     }
     return id;
   }
 
-  @SimpleFunction(description = "BAHAYA: angka terkecil >= 1 yang belum dipakai siapa "
-      + "pun, TAPI tidak di-reservasi (tidak dibooking). Dua pemanggil bisa "
-      + "dapat angka SAMA = tabrakan. JANGAN dipakai dua tempat bersamaan; "
-      + "kalau ragu pakai CreateUniqueId (reservasi otomatis).")
-  public int SuggestId() {
-    return Ids.suggest();
-  }
-
-  @SimpleFunction(description = "True bila id sedang dipakai operasi lain.")
-  public boolean IsIdBusy(int id) {
-    return Ids.isBusy(id);
-  }
-
-  @SimpleFunction(description = "Semua id sibuk lintas tipe (URUT PEMBUATAN, "
-      + "index 1 = pertama dibuat). Kosong = tidak ada.")
-  public List<Integer> BusyIds() {
-    return Ids.busyList();
-  }
-
   @SimpleFunction(description = "SET: lepas paksa id yang macet (ruang UGD). "
-      + "Resep urut: Cancel/Stop/Remove pemiliknya DULU, SetForceReleaseId "
+      + "Resep urut: Cancel/Stop/Remove pemiliknya DULU, ForceReleaseId "
       + "TERAKHIR. Id macet bila cancel tidak melepas / crash di tengah. "
       + "Tanpa feedback.")
   public void ForceReleaseId(int id) {
@@ -110,37 +117,64 @@ public class Tools_Base extends AndroidNonvisibleComponent {
 
   // ================= ID TAG (util komponen LUAR) =================
 
-  @SimpleFunction(description = "Buat id unik baru di tag ini (Number, angka terkecil yang belum "
-      + "dipakai, langsung di-reservasi). Untuk saat kamulah yang menentukan id-nya "
-      + "(mis. bikin tab sendiri). Beda dengan RegisterTagId yang mencatat id dari luar.")
-  public int CreateTagId(String tag) {
-    int id = TagIds.create(tag);
-    if (id < 0) {
+  @SimpleFunction(description = "BUAT: id unik ACAK 1000..999999999 di tag ini, langsung disimpan. "
+      + "Input: tag (nama kelompok). Hasil: number id. Sekali jalan tanpa banding (tabrakan "
+      + "antar-acak praktis mustahil; manual 1..999 aman). Untuk kepastian beda dari isi tag, "
+      + "pakai CreateSuggestedUniqueTagId. Beda dengan RegisterUniqueTagId yang mencatat id dari luar.")
+  public int CreateUniqueTagId(String tag) {
+    String t = tag == null ? "" : tag.trim();
+    if (t.length() == 0) {
       Shared.err(this, "Id", 0, "tag kosong");
+      return -1;
     }
+    int id = Ids.randomId();
+    TagIds.save(Integer.valueOf(id), t);
     return id;
   }
 
-  @SimpleFunction(description = "Catat id komponen LUAR ke tag (mis. WebView pihak ketiga). "
-      + "id boleh Number ATAU teks angka (\"5\" = 5, otomatis dikonversi). "
-      + "Beda dengan CreateTagId yang MEMBUATKAN id baru. Id dobel = tetap "
-      + "satu (idempoten). Gagal (tag kosong / bukan angka) via ErrorOccurred.")
-  public void RegisterTagId(Object id, String tag) {
-    boolean ok = TagIds.save(id, tag);
-    if (!ok) {
-      Shared.err(this, "Id", 0, "tag kosong / id bukan angka");
+  @SimpleFunction(description = "BUAT: id unik ACAK 1000..999999999 yang dibandingkan dulu "
+      + "dengan isi tag ini, lalu otomatis disimpan bila bukan duplikat. Input: tag. "
+      + "Hasil: number id (sama = ganti lagi; beda = return + simpan; isi tag kosong = "
+      + "langsung return + simpan). Tanpa input list — pembandingnya isi tag itu sendiri.")
+  public int CreateSuggestedUniqueTagId(String tag) {
+    String t = tag == null ? "" : tag.trim();
+    if (t.length() == 0) {
+      Shared.err(this, "Id", 0, "tag kosong");
+      return -1;
     }
+    List<Integer> cur = TagIds.list(t);
+    int id = Ids.randomId();
+    if (!cur.isEmpty()) {
+      HashSet<Integer> taken = new HashSet<Integer>(cur);
+      while (taken.contains(Integer.valueOf(id))) {
+        id = Ids.randomId();
+      }
+    }
+    TagIds.save(Integer.valueOf(id), t);
+    return id;
   }
 
-  @SimpleFunction(description = "Semua id di tag ini (Number semua, URUT MENYIMPAN, "
-      + "index 1 = pertama disimpan).")
+  @SimpleFunction(description = "CALL: catat id komponen LUAR ke tag ini (mis. WebView "
+      + "pihak ketiga). Input: tag, UniqueId (number ATAU teks angka: '5' = 5). "
+      + "Hasil: tanpa return; id duplikat tersimpan DITIMPA (posisi pindah ke terakhir). "
+      + "Gagal (tag kosong / id bukan angka) via ErrorOccurred.")
+  public void RegisterUniqueTagId(String tag, Object uniqueId) {
+    String t = tag == null ? "" : tag.trim();
+    int id = TagIds.toId(uniqueId);
+    if (t.length() == 0 || id < 0) {
+      Shared.err(this, "Id", 0, "tag kosong / id bukan angka");
+      return;
+    }
+    TagIds.save(Integer.valueOf(id), t);
+  }
+
+  @SimpleFunction(description = "Semua id di tag ini (Number semua, URUT MENYIMPAN, index 1 = pertama disimpan).")
   public List<Integer> GetTagIds(String tag) {
     return TagIds.list(tag);
   }
 
-  @SimpleFunction(description = "Id pada nomor urut index di tag ini "
-      + "(1 = pertama disimpan). -1 bila tag kosong / index di luar. "
-      + "Cth: GetTagIds lalu GetTagIdAt(tag, 2) = id kedua.")
+  @SimpleFunction(description = "Id pada nomor urut index di tag ini (1 = pertama disimpan). -1 bila tag kosong / index di luar. Cth: GetTagIds "
+      + "lalu GetTagIdAt(tag, 2) = id kedua.")
   public int GetTagIdAt(String tag, int index) {
     return TagIds.at(tag, index);
   }
@@ -155,20 +189,17 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     return TagIds.last(tag);
   }
 
-  @SimpleFunction(description = "Id yang disimpan TEPAT SEBELUM id ini di tag itu. "
-      + "id boleh Number / teks angka. -1 bila tidak ada.")
+  @SimpleFunction(description = "Id yang disimpan TEPAT SEBELUM id ini di tag itu. id boleh Number / teks angka. -1 bila tidak ada.")
   public int GetPreviousTagId(Object id, String tag) {
     return TagIds.previous(id, tag);
   }
 
-  @SimpleFunction(description = "True bila id ini tercatat di tag itu "
-      + "(teks angka ikut cocok: \"5\" = 5).")
+  @SimpleFunction(description = "True bila id ini tercatat di tag itu (teks angka ikut cocok: \"5\" = 5).")
   public boolean IsTagIdSaved(Object id, String tag) {
     return TagIds.contains(id, tag);
   }
 
-  @SimpleFunction(description = "True bila tag ini ADA (masih menyimpan "
-      + "id). Beda dengan IsTagIdSaved yang cek id di dalam satu tag.")
+  @SimpleFunction(description = "True bila tag ini ADA (masih menyimpan id). Beda dengan IsTagIdSaved yang cek id di dalam satu tag.")
   public boolean IsTagIdExists(String tag) {
     return TagIds.tagExists(tag);
   }
@@ -178,10 +209,9 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     return TagIds.count(tag);
   }
 
-  @SimpleFunction(description = "Hapus satu id dari tag (hanya lepas catatan, komponen luar "
-      + "tidak diusik). Tag yang kosong ikut dibuang. Id yang memang tidak "
-      + "tercatat = idempoten, TAPI tetap lapor via ErrorOccurred (\"tidak tercatat\") "
-      + "agar salah ketik tag ketahuan; bukan diam.")
+  @SimpleFunction(description = "Hapus satu id dari tag (hanya lepas catatan, komponen luar tidak diusik). Tag yang kosong ikut dibuang. Id "
+      + "yang memang tidak tercatat = idempoten, TAPI tetap lapor via ErrorOccurred (\"tidak tercatat\") agar salah "
+      + "ketik tag ketahuan; bukan diam.")
   public void RemoveTagId(Object id, String tag) {
     boolean gone = TagIds.remove(id, tag);
     if (!gone) {
@@ -328,20 +358,16 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     }
   }
 
-  @SimpleFunction(description = "CALL: SATU PINTU minta 1 izin apa pun (manual + "
-      + "luar: teks / blok Permission... / 1 entri list permission event lain). "
-      + "Pintar OS: sudah granted = langsung GotPermission(true) tanpa dialog; "
-      + "storage Android 11+ belum = OTOMATIS buka Settings + "
-      + "GotPermission(false + pesan); lainnya = dialog izin (end-user yang "
-      + "mutusin allow/deny) + GotPermission. permanentlyDenied=false = user "
-      + "menolak (boleh tanya lagi); true = permanen (aktifkan manual di "
-      + "Setelan). Tanpa return.")
+  @SimpleFunction(description = "CALL: SATU PINTU minta 1 izin apa pun (manual + luar: teks / blok Permission... / 1 entri list permission "
+      + "event lain). Pintar OS: sudah granted = langsung GotPermission(true) tanpa dialog; storage Android 11+ belum = "
+      + "OTOMATIS buka Settings + GotPermission(false + pesan); lainnya = dialog izin (end-user yang mutusin "
+      + "allow/deny) + GotPermission. permanentlyDenied=false = user menolak (boleh tanya lagi); true = permanen "
+      + "(aktifkan manual di Setelan). Tanpa return.")
   public void RequestPermission(final String permission) {
     requestOne(Shared.clean(permission));
   }
 
-  @SimpleFunction(description = "CALL: minta BANYAK izin sekaligus (list; contoh "
-      + "langsung colok list permission dari event luar). GotPermission "
+  @SimpleFunction(description = "CALL: minta BANYAK izin sekaligus (list; contoh langsung colok list permission dari event luar). GotPermission "
       + "ditembak PER IZIN (satu bentuk hasil). Entri kosong dilewati.")
   public void RequestPermissions(final YailList permissions) {
     if (permissions == null) {
@@ -358,15 +384,13 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     }
   }
 
-  @SimpleFunction(description = "True bila 1 izin ini sudah granted (teks ATAU "
-      + "blok Permission...). Storage Android 11+ = cek akses semua file. "
+  @SimpleFunction(description = "True bila 1 izin ini sudah granted (teks ATAU blok Permission...). Storage Android 11+ = cek akses semua file. "
       + "Android 6 ke bawah selalu true (izin sejak install).")
   public boolean IsPermissionGranted(String permission) {
     return grantedNow(permission);
   }
 
-  @SimpleFunction(description = "Daftar izin dari list yang SUDAH granted "
-      + "(untuk global/var/alur). Kosong = tak ada yang beres.")
+  @SimpleFunction(description = "Daftar izin dari list yang SUDAH granted (untuk global/var/alur). Kosong = tak ada yang beres.")
   public List<String> GetGrantedPermissions(YailList permissions) {
     ArrayList<String> out = new ArrayList<String>();
     if (permissions == null) {
@@ -386,8 +410,7 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     return out;
   }
 
-  @SimpleFunction(description = "Daftar izin dari list yang BELUM granted / "
-      + "ditolak (untuk global/var/alur). Kosong = semua beres.")
+  @SimpleFunction(description = "Daftar izin dari list yang BELUM granted / ditolak (untuk global/var/alur). Kosong = semua beres.")
   public List<String> GetDeniedPermissions(YailList permissions) {
     ArrayList<String> out = new ArrayList<String>();
     if (permissions == null) {
@@ -407,11 +430,9 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     return out;
   }
 
-  @SimpleEvent(description = "Hasil RequestPermission(s) Base (HANYA untuk "
-      + "izin yang diminta via Base - tidak menembak untuk izin tools lain): "
-      + "success + izin + pesan + permanentlyDenied. success=true = beres "
-      + "(lanjut). false + permanentlyDenied=false = user menolak (boleh "
-      + "tanya lagi) ATAU kasus sistem (storage 11+ / input salah - baca "
+  @SimpleEvent(description = "Hasil RequestPermission(s) Base (HANYA untuk izin yang diminta via Base - tidak menembak untuk izin tools "
+      + "lain): success + izin + pesan + permanentlyDenied. success=true = beres (lanjut). false + "
+      + "permanentlyDenied=false = user menolak (boleh tanya lagi) ATAU kasus sistem (storage 11+ / input salah - baca "
       + "message). false + true = permanen (aktifkan manual di Setelan).")
   public void GotPermission(boolean success, String permission,
       String message, boolean permanentlyDenied) {
@@ -419,78 +440,65 @@ public class Tools_Base extends AndroidNonvisibleComponent {
         message, Boolean.valueOf(permanentlyDenied));
   }
 
-  @SimpleProperty(description = "Pilihan read-only: izin kamera (CADANGAN - belum ada "
-      + "bloknya). Colok ke RequestPermission(s) / IsPermissionGranted "
-      + "di sini (tanpa ketik string).",
+  @SimpleProperty(description = "Pilihan read-only: izin kamera (CADANGAN - belum ada bloknya). Colok ke RequestPermission(s) / "
+      + "IsPermissionGranted di sini (tanpa ketik string).",
       category = PropertyCategory.BEHAVIOR)
   public String PermissionCamera() {
     return "android.permission.CAMERA";
   }
 
-  @SimpleProperty(description = "Pilihan read-only: izin mikrofon, rekam "
-      + "suara (CADANGAN - belum ada bloknya). Colok ke "
-      + "RequestPermission(s) / IsPermissionGranted di sini.",
+  @SimpleProperty(description = "Pilihan read-only: izin mikrofon, rekam suara (CADANGAN - belum ada bloknya). Colok ke RequestPermission(s) / "
+      + "IsPermissionGranted di sini.",
       category = PropertyCategory.BEHAVIOR)
   public String PermissionMicrophone() {
     return "android.permission.RECORD_AUDIO";
   }
 
-  @SimpleProperty(description = "Pilihan read-only: izin baca storage. "
-      + "Colok ke RequestPermission(s) / IsPermissionGranted di sini.",
+  @SimpleProperty(description = "Pilihan read-only: izin baca storage. Colok ke RequestPermission(s) / IsPermissionGranted di sini.",
       category = PropertyCategory.BEHAVIOR)
   public String PermissionReadStorage() {
     return "android.permission.READ_EXTERNAL_STORAGE";
   }
 
-  @SimpleProperty(description = "Pilihan read-only: izin tulis storage. "
-      + "Colok ke RequestPermission(s) / IsPermissionGranted di sini.",
+  @SimpleProperty(description = "Pilihan read-only: izin tulis storage. Colok ke RequestPermission(s) / IsPermissionGranted di sini.",
       category = PropertyCategory.BEHAVIOR)
   public String PermissionWriteStorage() {
     return "android.permission.WRITE_EXTERNAL_STORAGE";
   }
 
-  @SimpleProperty(description = "Pilihan read-only: izin notifikasi "
-      + "(Android 13+). Colok ke RequestPermission(s) / "
-      + "IsPermissionGranted di sini.",
+  @SimpleProperty(description = "Pilihan read-only: izin notifikasi (Android 13+). Colok ke RequestPermission(s) / IsPermissionGranted di sini.",
       category = PropertyCategory.BEHAVIOR)
   public String PermissionNotifications() {
     return "android.permission.POST_NOTIFICATIONS";
   }
 
-  @SimpleProperty(description = "Pilihan read-only: izin baca gambar "
-      + "(Android 13+). Colok ke RequestPermission(s) / "
-      + "IsPermissionGranted di sini.",
+  @SimpleProperty(description = "Pilihan read-only: izin baca gambar (Android 13+). Colok ke RequestPermission(s) / IsPermissionGranted di "
+      + "sini.",
       category = PropertyCategory.BEHAVIOR)
   public String PermissionReadImages() {
     return "android.permission.READ_MEDIA_IMAGES";
   }
 
-  @SimpleProperty(description = "Pilihan read-only: izin baca video "
-      + "(Android 13+). Colok ke RequestPermission(s) / "
-      + "IsPermissionGranted di sini.",
+  @SimpleProperty(description = "Pilihan read-only: izin baca video (Android 13+). Colok ke RequestPermission(s) / IsPermissionGranted di sini.",
       category = PropertyCategory.BEHAVIOR)
   public String PermissionReadVideo() {
     return "android.permission.READ_MEDIA_VIDEO";
   }
 
-  @SimpleProperty(description = "Pilihan read-only: izin baca audio "
-      + "(Android 13+). Colok ke RequestPermission(s) / "
-      + "IsPermissionGranted di sini.",
+  @SimpleProperty(description = "Pilihan read-only: izin baca audio (Android 13+). Colok ke RequestPermission(s) / IsPermissionGranted di sini.",
       category = PropertyCategory.BEHAVIOR)
   public String PermissionReadAudio() {
     return "android.permission.READ_MEDIA_AUDIO";
   }
 
-  @SimpleProperty(description = "Pilihan read-only: izin lokasi akurat (CADANGAN - "
-      + "belum ada bloknya). Colok ke RequestPermission(s) / "
+  @SimpleProperty(description = "Pilihan read-only: izin lokasi akurat (CADANGAN - belum ada bloknya). Colok ke RequestPermission(s) / "
       + "IsPermissionGranted di sini.",
       category = PropertyCategory.BEHAVIOR)
   public String PermissionLocationFine() {
     return "android.permission.ACCESS_FINE_LOCATION";
   }
 
-  @SimpleProperty(description = "Pilihan read-only: izin lokasi kasar (CADANGAN - "
-      + "belum ada bloknya). Colok ke RequestPermission(s) / "
+  @SimpleProperty(description = "Pilihan read-only: izin lokasi kasar (CADANGAN - belum ada bloknya). Colok ke RequestPermission(s) / "
       + "IsPermissionGranted di sini.",
       category = PropertyCategory.BEHAVIOR)
   public String PermissionLocationCoarse() {
@@ -510,8 +518,8 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     }
   }
 
-  @SimpleFunction(description = "Decode teks JSON jadi dictionary/list. "
-      + "Gagal = \"\" + error (cek LastError(\"Json\"); pola guard: if hasil = \"\" berarti gagal).")
+  @SimpleFunction(description = "Decode teks JSON jadi dictionary/list. Gagal = \"\" + error (cek LastError(\"Json\"); pola guard: if hasil = "
+      + "\"\" berarti gagal).")
   public Object JsonDecode(String json) {
     try {
       return JsonUtil.getObjectFromJson(json == null ? "" : json);
@@ -564,8 +572,8 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     return Shared.convertBytes(bytes);
   }
 
-  @SimpleFunction(description = "Daftar satuan ukuran yang diterima blok ukuran "
-      + "(urut kecil-besar: B..YB). Colok ke Spinner.Elements untuk UI converter.")
+  @SimpleFunction(description = "Daftar satuan ukuran yang diterima blok ukuran (urut kecil-besar: B..YB). Colok ke Spinner.Elements untuk UI "
+      + "converter.")
   public YailList GetSizeUnits() {
     ArrayList<String> l = new ArrayList<String>();
     for (int i = 0; i < Shared.SIZE_UNITS.length; i = i + 1) {
@@ -574,9 +582,8 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     return YailList.makeList(l);
   }
 
-  @SimpleFunction(description = "Konversi ukuran antar satuan (basis 1024). "
-      + "Cth: ConvertFileSize(1, GB, MB) = 1024. Hasil dibulatkan 2 desimal. "
-      + "Satuan tak dikenal = -1. Soket terima teks UI (Spinner.Selection).")
+  @SimpleFunction(description = "Konversi ukuran antar satuan (basis 1024). URUTAN: nilai, dari, ke. Cth: ConvertFileSize(1, GB, MB) = 1024. "
+      + "Hasil dibulatkan 2 desimal. Satuan tak dikenal = -1. Soket terima teks UI (Spinner.Selection).")
   public double ConvertFileSize(double value,
       @Options(SizeUnit.class) String fromUnit,
       @Options(SizeUnit.class) String toUnit) {
@@ -588,8 +595,8 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     return Shared.convertSizeValue(value, fi, ti);
   }
 
-  @SimpleFunction(description = "Daftar satuan waktu yang diterima blok waktu "
-      + "(urut kecil-besar: Millisecond..Year). Colok ke Spinner.Elements untuk UI converter.")
+  @SimpleFunction(description = "Daftar satuan waktu yang diterima blok waktu (urut kecil-besar: Millisecond..Year). Colok ke Spinner.Elements "
+      + "untuk UI converter.")
   public YailList GetTimeUnits() {
     ArrayList<String> l = new ArrayList<String>();
     for (int i = 0; i < Shared.TIME_UNITS.length; i = i + 1) {
@@ -598,17 +605,15 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     return YailList.makeList(l);
   }
 
-  @SimpleFunction(description = "Konversi waktu antar satuan (durasi TETAP, "
-      + "bukan kalender Gregorian: Month selalu = 30 hari, Year selalu = 365 hari). "
-      + "Cth: ConvertTime(Millisecond, Second, 1000) = 1. "
-      + "Basis: 1000ms=1detik, 60detik=1menit, 60menit=1jam, 24jam=1hari, "
-      + "30hari=1bulan, 365hari=1tahun. Terima alias Indonesia "
-      + "(milidetik/detik/menit/jam/hari/bulan/tahun, ms/dtk/mnt/bln/thn) "
-      + "atau Inggris/singkat. Satuan tak dikenal = -1. Langsung number, tanpa event.")
+  @SimpleFunction(description = "Konversi waktu antar satuan (durasi TETAP, bukan kalender Gregorian: Month selalu = 30 hari, Year selalu = 365 "
+      + "hari). URUTAN: nilai, dari, ke (SAMA dengan ConvertFileSize). Cth: ConvertTime(1000, Millisecond, Second) = 1. "
+      + "Basis: 1000ms=1detik, 60detik=1menit, 60menit=1jam, 24jam=1hari, 30hari=1bulan, 365hari=1tahun. Terima alias "
+      + "Indonesia (milidetik/detik/menit/jam/hari/bulan/tahun, ms/dtk/mnt/bln/thn) atau Inggris/singkat. Satuan tak "
+      + "dikenal = -1. Langsung number, tanpa event.")
   public double ConvertTime(
+      double value,
       @Options(TimeUnit.class) String fromUnit,
-      @Options(TimeUnit.class) String toUnit,
-      double value) {
+      @Options(TimeUnit.class) String toUnit) {
     int fi = Shared.timeUnitIndex(fromUnit);
     int ti = Shared.timeUnitIndex(toUnit);
     if (fi < 0 || ti < 0) {
@@ -617,9 +622,9 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     return Shared.convertTimeValue(value, fi, ti);
   }
 
-  @SimpleFunction(description = "Waktu sistem sekarang (millis epoch, 13 digit). "
-      + "Langsung number, tanpa event. Cth: Time_Now = GetSystemTime (= millis); "
-      + "selisih = GetSystemTime - awal lalu ConvertTime(Millisecond, Second, selisih).")
+  @SimpleFunction(description = "Waktu sistem sekarang (millis epoch, 13 digit). Langsung number, tanpa event. Sama isi dengan NowMillis di "
+      + "Tools_Task. Cth: Time_Now = GetSystemTime (= millis); selisih = GetSystemTime - awal lalu "
+      + "ConvertTime(selisih, Millisecond, Second).")
   public long GetSystemTime() {
     return System.currentTimeMillis();
   }
@@ -629,16 +634,44 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     return Shared.mimeFor(fileName);
   }
 
-  @SimpleFunction(description = "Versi paket Tools (sama untuk semua Tools_* dalam satu .aix: "
-      + "wajib SAMA semua per rilis; beda = bug kemasan).")
-  public int ToolsVersion() {
+  @SimpleFunction(description = "Versi paket Tools (sama untuk semua Tools_* dalam satu .aix: wajib SAMA semua per rilis; beda = bug kemasan).")
+  public int GetToolsVersion() {
     return 33;
   }
 
-  @SimpleFunction(description = "Catatan update paket Tools (dibaca lewat blok, "
+  @SimpleFunction(description = "BACA: catatan update paket Tools (dibaca lewat blok, "
       + "karena panel info extension tidak bisa diubah manual).")
   public String GetWhatsNew() {
-    return "v36 2026-12-01: ID KEBAL (logika dasar: id = alamat blok; aktif "
+    return "v39 2026-12-04: GABUNGAN (isi v38 yang tertunda ikut mendarat — daftar rename unifikasi lihat entri v38 di bawah): "
+        + "SOKET PINDAH (breaking, blok lama merah — pasang ulang + colok ulang): ConvertTime (dari,ke,nilai)->(nilai,dari,ke) SAMA dgn ConvertFileSize; "
+        + "AnimateSlideIn (comp,direction,duration)->(comp,duration,direction); Download (url,fileName,folder,id)->(id,url,fileName,folder). "
+        + "REVAMP ID (breaking): SuggestId DIHAPUS (pakai CreateUniqueId/CreateSuggestedUniqueId); CreateTagId->CreateUniqueTagId; "
+        + "RegisterTagId(id,tag)->RegisterUniqueTagId(tag,id) (nama + urutan soket ganti); ToolsVersion->GetToolsVersion; "
+        + "baru CreateSuggestedUniqueId (banding list, tanpa simpan) + CreateSuggestedUniqueTagId (banding isi tag + simpan). "
+        + "GetBusyIds/GetSuggestedId batal mendarat (ditambah lalu dihapus revamp, tak pernah rilis). "
+        + "Versi naik: AdBlock 15, Audio 28, Base 31, Core 24, Downloader 30, File 32, Image 30, Layout 25, PdfView 4, Sheet 29, Style 27, Task 29, Webview 15. "
+        + "v38 2026-12-03: UNIFIKASI NAMA (breaking, blok lama merah — "
+        + "pasang ulang yang di-rename): Webview V-besar (CreateWebViewId dkk) + "
+        + "Clear*->SetClear* + hapus ZoomBy/AllowGeolocationAccess + ConsoleMessage "
+        + "id-dulu + BlobFileDownloaded(success,path,message) + CookiesRemoved "
+        + "success + OpWebView/WebViewShown/WebViewRemoved/ContentHeight->"
+        + "GetContentHeight + baru ProceedSslErrorRequest/ShortcutCreated (+event); "
+        + "File CopyOrMoveFile/BatchFiles + GetFileType + GetDuplicateFileCount; "
+        + "Task SetClearTaskExtras/SetHideOngoingNotification + BatchStarted/"
+        + "Finished; Downloader BatchStarted/Finished; Sheet CreateSimpleSheet/"
+        + "SetCancelNotification; AdBlock SetClearManualRules (+cermin Webview); "
+        + "Base GetBusyIds/GetSuggestedId/GetToolsVersion; Style ResetEffects; "
+        + "PdfView GetZoomPercent/SetZoomPercent + ErrorOccurred/LastError/"
+        + "OpPdfView; Image Slider/ScrollNext-Previous jadi ungu. Non-breaking: "
+        + "deskripsi basi dibetulkan + klarifikasi. Versi naik: AdBlock 14, "
+        + "Base 30, Downloader 29, File 31, Image 29, PdfView 3, Sheet 28, "
+        + "Style 26, Task 28, Webview 14. "
+        + "v37 2026-12-03: Image +CreateImageScroll (scroll bebas) + slider flick "
+        + "VelocityTracker; AdBlock partisi per fungsi (Host 3/Rule 17/White 2/"
+        + "Cosmetic 4; UBOAnnoyances dibuang dari dropdown+default; Semua = "
+        + "per-tipe) + bawaan 27->26. Versi naik: Image 28, Webview 13, "
+        + "AdBlock 13. "
+        + "v36 2026-12-01: ID KEBAL (logika dasar: id = alamat blok; aktif "
         + "sejak registrasi, nonaktif HANYA via blok penghapus/Remove; "
         + "selesai/error/pause/stop/cancel/dismiss TIDAK lagi menonaktifkan). "
         + "Audio/Video/Task/Downloader/Sheet: id selesai/error tetap aktif, "
@@ -766,23 +799,20 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     return "Id";
   }
 
-  @SimpleProperty(description = "Nama operasi Permission (untuk if di "
-      + "ErrorOccurred).",
+  @SimpleProperty(description = "Nama operasi Permission (untuk if di ErrorOccurred).",
       category = PropertyCategory.BEHAVIOR)
   public String OpPermission() {
     return "Permission";
   }
 
-  @SimpleFunction(description = "Fallback polling untuk event ErrorOccurred: "
-      + "pesan error terakhir operasi ini (colok OpId/OpJson, kosong bila belum ada). "
-      + "Cth: JsonDecode gagal -> LastError(OpJson) berisi sebabnya.")
+  @SimpleFunction(description = "Fallback polling untuk event ErrorOccurred: pesan error terakhir operasi ini (colok OpId/OpJson, kosong bila "
+      + "belum ada). Cth: JsonDecode gagal -> LastError(OpJson) berisi sebabnya.")
   public String LastError(String operation) {
     return Shared.lastError(operation);
   }
 
-  @SimpleEvent(description = "SATU-SATUNYA error Tools_Base. component = nama operasi "
-      + "(bandingkan dengan blok OpId/OpJson/OpPermission; cth: if component = OpJson berarti error JSON). "
-      + "id = id terkait (0 bila umum).")
+  @SimpleEvent(description = "SATU-SATUNYA error Tools_Base. component = nama operasi (bandingkan dengan blok OpId/OpJson/OpPermission; cth: "
+      + "if component = OpJson berarti error JSON). id = id terkait (0 bila umum).")
   public void ErrorOccurred(String component, int id, String message) {
     Shared.fire(this, "ErrorOccurred",
         component, Integer.valueOf(id), message);

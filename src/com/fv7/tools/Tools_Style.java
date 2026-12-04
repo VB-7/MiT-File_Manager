@@ -37,7 +37,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 
 @DesignerComponent(
-    version = 25,
+    version = 27,
     description = "Tools_Style: percantik komponen/wadah yang kelihatan "
         + "(Button, Label, Arrangement, gambar Tools_Image, komponen dinamis, "
         + "dsb). Radius, border, gradien, elevation, padding, margin, opacity, "
@@ -462,7 +462,7 @@ public class Tools_Style extends AndroidNonvisibleComponent {
   @SimpleFunction(description = "SET RESET: hapus animasi; kembalikan "
       + "opacity/alpha, rotasi, skala, posisi (translation) ke normal. yang "
       + "TIDAK di-reset: background, elevation, padding, margin.")
-  public void SetResetEffects(AndroidViewComponent comp) {
+  public void ResetEffects(AndroidViewComponent comp) {
     View v = viewOf(comp, "Reset");
     if (v == null) {
       return;
@@ -752,11 +752,13 @@ public class Tools_Style extends AndroidNonvisibleComponent {
   }
 
   @SimpleFunction(description = "CALL: Animasi geser-masuk: direction = colok "
-      + "DirectionLeft/DirectionRight/DirectionTop/DirectionBottom ; teks left/right/top/bottom = cara lama. durationMs mis. "
+      + "DirectionLeft/DirectionRight/DirectionTop/DirectionBottom ; teks left/right/top/bottom = cara lama. "
+      + "URUTAN: komponen, durasi, arah (SAMA dengan AnimateFade/Scale/Rotation: "
+      + "durasi selalu soket ke-2). durationMs mis. "
       + "300; durationMs<=0 = tanpa set durasi (jalan instan).")
   public void AnimateSlideIn(AndroidViewComponent comp,
-      @Options(SlideDirection.class) String direction,
-      int durationMs) {
+      int durationMs,
+      @Options(SlideDirection.class) String direction) {
     View v = viewOf(comp, "SlideIn");
     if (v == null) {
       return;

@@ -34,7 +34,7 @@ import java.util.Map;
 import java.util.HashMap;
 
 @DesignerComponent(
-    version = 28,
+    version = 30,
     description = "Tools_Downloader: unduh paralel ber-id (pause/resume/cancel per id, "
         + "Started/ProgressChanged/Finished) + unduh batch list URL. Id dikelola "
         + "CreateDownloadId (atau CreateUniqueId Tools_Base). List id URUT PEMBUATAN "
@@ -131,11 +131,13 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
       + "disalin apa adanya, bukan diunduh isinya. "
       + "fileName kosong = nama otomatis (seperti GuessFileName). folder: boleh nama "
       + "relatif (Download/ = aman tanpa izin khusus); folder di luar itu butuh izin "
-      + "MANAGE_EXTERNAL_STORAGE. Contoh aman: Download/. id dari CreateDownloadId atau "
+      + "MANAGE_EXTERNAL_STORAGE. Contoh aman: Download/. URUTAN: id DULU, "
+      + "lalu url, fileName, folder (SAMA dengan blok ber-id lain: id selalu "
+      + "soket pertama). id dari CreateDownloadId atau "
       + "CreateUniqueId Tools_Base. Hasil lewat DownloadStarted/ProgressChanged/Finished "
       + "(bawa id). Gagal mulai (URL/id/folder salah) = Finished(success=false) + "
       + "ErrorOccurred.")
-  public void Download(String url, String fileName, String folder, int id) {
+  public void Download(int id, String url, String fileName, String folder) {
     String u = Shared.clean(url);
     if (u.length() == 0) {
       Shared.err(this, "Download", id, "URL kosong");
@@ -1030,11 +1032,11 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
       try {
         form.runOnUiThread(new Runnable() {
           public void run() {
-            DownloadBatchFinished(fTotal, fOk, fFolder);
+            BatchFinished(fTotal, fOk, fFolder);
           }
         });
       } catch (Exception e) {
-        DownloadBatchFinished(fTotal, fOk, fFolder);
+        BatchFinished(fTotal, fOk, fFolder);
       }
     }
   }
@@ -1046,7 +1048,7 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
       + "Tanpa return: id tiap URL ketahuan saat DownloadStarted menyala (cocokkan via "
       + "fileName/savePath yang dibawanya). Pantau tiap id lewat "
       + "DownloadStarted/DownloadProgressChanged/DownloadFinished. Ringkasan lewat "
-      + "DownloadBatchFinished. Satu batch per saat. Tiap id batch bisa dipasang "
+      + "BatchFinished. Satu batch per saat. Tiap id batch bisa dipasang "
       + "SetDownloadNotification satu-satu (notif per file).")
   public void DownloadList(Object urls, Object fileNames,
       String folder) {
@@ -1080,7 +1082,7 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
     try {
       form.runOnUiThread(new Runnable() {
         public void run() {
-          DownloadBatchStarted(fTotal, fFolder);
+          BatchStarted(fTotal, fFolder);
         }
       });
     } catch (Exception e) {
@@ -1100,7 +1102,7 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
       }
       Ids.unregister(Ids.DOWNLOAD, id);
       started = started + 1;
-      Download(us.get(i), fn, folder, id);
+      Download(id, us.get(i), fn, folder);
     }
     if (started == 0) {
       synchronized (lock) {
@@ -1259,7 +1261,7 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
       }
     }
     cancelStatic(id);
-    Download(u, fn, folder, id);
+    Download(id, u, fn, folder);
   }
 
   @SimpleFunction(description = "Total URL batch yang sedang jalan (0 bila tidak ada batch).")
@@ -1834,14 +1836,14 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
   }
 
   @SimpleEvent(description = "Batch unduhan dimulai: total URL + folder tujuan.")
-  public void DownloadBatchStarted(int total, String folder) {
-    Shared.fire(this, "DownloadBatchStarted",
+  public void BatchStarted(int total, String folder) {
+    Shared.fire(this, "BatchStarted",
         Integer.valueOf(total), folder);
   }
 
   @SimpleEvent(description = "Batch unduhan selesai semua: total + jumlah ok + folder.")
-  public void DownloadBatchFinished(int total, int okCount, String folder) {
-    Shared.fire(this, "DownloadBatchFinished",
+  public void BatchFinished(int total, int okCount, String folder) {
+    Shared.fire(this, "BatchFinished",
         Integer.valueOf(total), Integer.valueOf(okCount), folder);
   }
 

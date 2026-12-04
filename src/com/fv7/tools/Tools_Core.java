@@ -30,7 +30,7 @@ import java.util.Map;
 import java.util.Set;
 
 @DesignerComponent(
-    version = 23,
+    version = 24,
     description = "Tools_Core: mesin komponen dinamis generik ber-id. Bikin komponen "
         + "MIT apa pun saat aplikasi jalan (Button, Label, TextBox, Image, CheckBox, "
         + "Switch, Slider, Spinner, ListView, DatePicker, TimePicker, Space, "
@@ -789,7 +789,8 @@ public class Tools_Core extends AndroidNonvisibleComponent
     return Ids.idsOf(Ids.CORE);
   }
 
-  @SimpleFunction(description = "Id dinamis yang aktif (URUT PEMBUATAN).")
+  @SimpleFunction(description = "Id dinamis yang terdaftar (URUT PEMBUATAN). "
+      + "Kecuali yang sudah di-Remove.")
   public List<Integer> GetActiveDynamicIds() {
     return Ids.activeIdsOf(Ids.CORE);
   }

@@ -87,8 +87,9 @@ public final class TagIds {
     return id;
   }
 
-  /** Simpan id ke tag. Id dobel = tetap satu (urutan pertama menang). */
-  public static synchronized boolean save(Object idIn, String tag) {    int id = toId(idIn);
+  /** Simpan id ke tag. Id dobel DITIMPA (tetap satu, posisi pindah ke terakhir). */
+  public static synchronized boolean save(Object idIn, String tag) {
+    int id = toId(idIn);
     String t = norm(tag);
     if (t.length() == 0 || id < 0) {
       return false;
@@ -99,9 +100,7 @@ public final class TagIds {
       tags.put(t, s);
     }
     Integer k = Integer.valueOf(id);
-    if (s.contains(k)) {
-      return true;
-    }
+    s.remove(k);
     s.add(k);
     return true;
   }

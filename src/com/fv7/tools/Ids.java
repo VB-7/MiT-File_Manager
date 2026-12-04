@@ -239,7 +239,8 @@ public final class Ids {
 
   /**
    * Daftarkan id ke satu tipe. True = boleh dipakai.
-   * Id reservasi (CreateUniqueId / CreateXId lain yang belum start) diadopsi.
+   * Id reservasi (CreateXId yang belum start) diadopsi; id acak CreateUniqueId
+   * diklaim langsung.
    * Id milik tipe lain / klaim mentah = ditolak (false).
    */
   public static synchronized boolean register(String type, int id) {
@@ -401,3 +402,11 @@ public final class Ids {
     return -1;
   }
 }
+  /**
+   * Id ACAK 1000..999999999, MURNI (tidak disimpan, tidak direservasi).
+   * Manual 1..999 (blok math) aman tak bertabrakan. Bisa saja sama dengan
+   * id tersimpan di tempat lain (acak murni, tanpa cek).
+   */
+  public static int randomId() {
+    return 1000 + (int) (Math.random() * 999999000);
+  }

@@ -16,6 +16,7 @@ import android.widget.ImageView;
 import android.widget.ScrollView;
 
 import com.google.appinventor.components.annotations.DesignerComponent;
+import com.google.appinventor.components.annotations.PropertyCategory;
 import com.google.appinventor.components.annotations.SimpleEvent;
 import com.google.appinventor.components.annotations.SimpleFunction;
 import com.google.appinventor.components.annotations.SimpleObject;
@@ -35,12 +36,12 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 2,
+    version = 4,
     description = "Tools_PdfView: penampil PDF ber-id (satu paket dgn Tools_Pdf "
         + "non-visible). CreatePdfView(container, id) taruh viewer ke wadah "
         + "(mengikuti wadah) atau langsung; OpenPdf(id, path) tampil otomatis. "
         + "Navigasi: swipe (saat zoom 100) + NextPage/PrevPage/GoToPage. Zoom: "
-        + "pinch + SetZoom(id, persen) + SetZoomEnabled. Multi-id jalan bareng. "
+        + "pinch + SetZoomPercent(id, persen) + SetZoomEnabled. Multi-id jalan bareng. "
         + "Semua event opsional (tanpa handler tetap jalan default). Mesin "
         + "PdfRenderer bawaan Android (offline, tanpa library).",
     category = ComponentCategory.EXTENSION,
@@ -889,7 +890,7 @@ public class Tools_PdfView extends AndroidNonvisibleComponent
   @SimpleFunction(description = "SET zoom viewer ber-id (persen, 50..400; "
       + "100 = pas-lebar). Render ulang tanpa PageChanged. Diabaikan bila "
       + "zoom dimatikan.")
-  public void SetZoom(int id, int percent) {
+  public void SetZoomPercent(int id, int percent) {
     Holder h = holderOf(id);
     if (h == null || h.renderer == null) {
       return;
@@ -908,12 +909,12 @@ public class Tools_PdfView extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "Zoom viewer ber-id sekarang (persen).")
-  public int GetZoom(int id) {
+  public int GetZoomPercent(int id) {
     Holder h = holderOf(id);
     return h == null ? 100 : h.zoom;
   }
 
-  @SimpleFunction(description = "SET: boleh zoom atau tidak (pinch + SetZoom). "
+  @SimpleFunction(description = "SET: boleh zoom atau tidak (pinch + SetZoomPercent). "
       + "Dimatikan = zoom dikunci 100.")
   public void SetZoomEnabled(int id, boolean enabled) {
     Holder h = holderOf(id);
@@ -966,5 +967,28 @@ public class Tools_PdfView extends AndroidNonvisibleComponent
   public void PdfViewClosed(boolean success, int id, String message) {
     Shared.fire(this, "PdfViewClosed", Boolean.valueOf(success),
         Integer.valueOf(id), message);
+  }
+
+  @SimpleEvent(description = "SATU-SATUNYA error Tools_PdfView. component = nama "
+      + "operasi (isi dengan OpPdfView untuk if). id = viewer terkait (0 = umum).")
+  public void ErrorOccurred(String component, int id, String message) {
+    Shared.fire(this, "ErrorOccurred",
+        component, Integer.valueOf(id), message);
+  }
+
+  // ================= OP =================
+
+  @SimpleProperty(description = "Nama operasi PdfView untuk if di ErrorOccurred. "
+      + "Cth: jika component = OpPdfView maka tampilkan message.",
+      category = PropertyCategory.BEHAVIOR)
+  public String OpPdfView() {
+    return "PdfView";
+  }
+
+  @SimpleFunction(description = "Fallback polling untuk event ErrorOccurred: "
+      + "pesan error terakhir operasi ini (teks kosong bila belum ada). Isi "
+      + "operation dengan blok OpPdfView.")
+  public String LastError(String operation) {
+    return Shared.lastError(operation);
   }
 }

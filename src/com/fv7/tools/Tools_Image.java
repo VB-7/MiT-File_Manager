@@ -45,7 +45,7 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 28,    description = "Tools_Image: tampilkan BANYAK gambar ber-id ke layout (path/URL/base64 mandiri) + "
+    version = 30,    description = "Tools_Image: tampilkan BANYAK gambar ber-id ke layout (path/URL/base64 mandiri) + "
         + "gambar dari base64 + info ukuran. Id dikelola CreateImageId / Tools_Base. "
         + "Sukses menembak ImageShown (id + path); gagal via ErrorOccurred. "
         + "List id URUT PEMBUATAN (index 1 = pertama dibuat). INGAT DUA KALENDER: "
@@ -2452,14 +2452,14 @@ public class Tools_Image extends AndroidNonvisibleComponent
     });
   }
 
-  @SimpleProperty(description = "SET: geser slider ke halaman berikut (berputar). "
-      + "Memicu SliderChanged bila halaman berubah (bukan tanpa feedback).")
+  @SimpleFunction(description = "CALL: geser slider ke halaman berikut (berputar). "
+      + "Memicu SliderChanged bila halaman berubah.")
   public void SliderNext(final int sliderId) {
     slideTo(false, sliderId, 1, false);
   }
 
-  @SimpleProperty(description = "SET: geser slider ke halaman sebelum (berputar). "
-      + "Memicu SliderChanged bila halaman berubah (bukan tanpa feedback).")
+  @SimpleFunction(description = "CALL: geser slider ke halaman sebelum (berputar). "
+      + "Memicu SliderChanged bila halaman berubah.")
   public void SliderPrevious(final int sliderId) {
     slideTo(false, sliderId, -1, false);
   }
@@ -2856,14 +2856,14 @@ public class Tools_Image extends AndroidNonvisibleComponent
     fillSliderImages(true, scrollId, use);
   }
 
-  @SimpleProperty(description = "SET: geser scroll ke halaman berikut (berputar). "
-      + "Memicu ScrollChanged bila halaman berubah (bukan tanpa feedback).")
+  @SimpleFunction(description = "CALL: geser scroll ke halaman berikut (berputar). "
+      + "Memicu ScrollChanged bila halaman berubah.")
   public void ScrollNext(final int scrollId) {
     slideTo(true, scrollId, 1, false);
   }
 
-  @SimpleProperty(description = "SET: geser scroll ke halaman sebelum (berputar). "
-      + "Memicu ScrollChanged bila halaman berubah (bukan tanpa feedback).")
+  @SimpleFunction(description = "CALL: geser scroll ke halaman sebelum (berputar). "
+      + "Memicu ScrollChanged bila halaman berubah.")
   public void ScrollPrevious(final int scrollId) {
     slideTo(true, scrollId, -1, false);
   }
@@ -3543,9 +3543,9 @@ public class Tools_Image extends AndroidNonvisibleComponent
     return id;
   }
 
-  @SimpleFunction(description = "Semua id gambar yang tampil (URUT PEMBUATAN, "
-      + "index 1 = pertama dibuat). Beda dengan GetActiveImageIds: yang ini HANYA "
-      + "yang sudah tampil; Aktif = termasuk yang masih loading.")
+  @SimpleFunction(description = "Semua id gambar yang pernah dibuat (URUT "
+      + "PEMBUATAN, index 1 = pertama dibuat). Termasuk yang loading/"
+      + "tersembunyi; beda dengan GetActiveImageIds yang HANYA terdaftar aktif.")
   public List<Integer> GetImageIds() {
     return Ids.idsOf(Ids.IMAGE);
   }
@@ -3558,9 +3558,8 @@ public class Tools_Image extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "Id gambar yang sedang tampil/loading (URUT PEMBUATAN). "
-      + "Beda dengan GetImageIds: yang ini termasuk yang masih loading; Ids = "
-      + "hanya yang sudah tampil.")
+  @SimpleFunction(description = "Id gambar yang terdaftar (URUT PEMBUATAN). "
+      + "Termasuk yang loading/tersembunyi; kecuali yang sudah di-Remove.")
   public List<Integer> GetActiveImageIds() {
     return Ids.activeIdsOf(Ids.IMAGE);
   }
@@ -3612,7 +3611,8 @@ public class Tools_Image extends AndroidNonvisibleComponent
     return Ids.idsOf(Ids.SLIDER);
   }
 
-  @SimpleFunction(description = "Id slider yang aktif (URUT PEMBUATAN).")
+  @SimpleFunction(description = "Id slider yang terdaftar (URUT PEMBUATAN). "
+      + "Kecuali yang sudah di-Remove.")
   public List<Integer> GetActiveSliderIds() {
     return Ids.activeIdsOf(Ids.SLIDER);
   }
@@ -3667,7 +3667,8 @@ public class Tools_Image extends AndroidNonvisibleComponent
     return Ids.idsOf(Ids.SCROLL);
   }
 
-  @SimpleFunction(description = "Id scroll yang aktif (URUT PEMBUATAN).")
+  @SimpleFunction(description = "Id scroll yang terdaftar (URUT PEMBUATAN). "
+      + "Kecuali yang sudah di-Remove.")
   public List<Integer> GetActiveScrollIds() {
     return Ids.activeIdsOf(Ids.SCROLL);
   }

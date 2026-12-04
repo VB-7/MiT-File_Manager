@@ -28,7 +28,7 @@ import java.util.Map;
 
 @UsesPermissions("android.permission.INTERNET")
 @DesignerComponent(
-    version = 27,
+    version = 28,
     description = "Tools_Audio: putar BANYAK audio ber-id (background, tanpa tampilan), kontrol "
         + "pause/resume/seek/maju/mundur, loop, volume. Satu id = satu audio, bisa jalan bareng. "
         + "Id dikelola CreateAudioId (atau CreateUniqueId Tools_Base). "
@@ -602,8 +602,8 @@ public class Tools_Audio extends AndroidNonvisibleComponent
     return Ids.idsOf(Ids.AUDIO);
   }
 
-  @SimpleFunction(description = "Id audio yang sedang bunyi (URUT PEMBUATAN). "
-      + "Yang dijeda/berhenti TIDAK masuk sini.")
+  @SimpleFunction(description = "Id audio yang terdaftar (URUT PEMBUATAN). "
+      + "Termasuk yang dijeda/berhenti/selesai; kecuali yang sudah di-Remove.")
   public List<Integer> GetActiveAudioIds() {
     return Ids.activeIdsOf(Ids.AUDIO);
   }

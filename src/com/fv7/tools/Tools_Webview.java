@@ -89,7 +89,7 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 13,
+    version = 15,
     description = "Tools_Webview: webview ber-id ala Sunny Gupta v13 (blueprint "
         + "dicuri + disempurnakan, bukan fork). ID NUMBER dua arah (masuk/keluar "
         + "number, tanpa +0), simpan URUT PEMBUATAN + Current/Previous/First/"
@@ -903,7 +903,8 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       java.io.File out = resolveDownloadFile(
           fileName == null ? "" : fileName, dir == null ? "" : dir);
       if (out == null) {
-        Shared.err(this, "Webview", 0, "folder blob tidak valid");
+        Shared.err(this, "WebView", 0, "folder blob tidak valid");
+        BlobFileDownloaded(false, "", "folder blob tidak valid");
         return;
       }
       java.io.FileOutputStream fos = new java.io.FileOutputStream(out);
@@ -920,11 +921,12 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       path = out.getAbsolutePath();
     } catch (Exception e) {
       String m = e.getMessage();
-      Shared.err(this, "Webview", 0,
-          m == null ? "tulis blob gagal" : m);
+      String fm = m == null ? "tulis blob gagal" : m;
+      Shared.err(this, "WebView", 0, fm);
+      BlobFileDownloaded(false, "", fm);
       return;
     }
-    BlobFileDownloaded(path);
+    BlobFileDownloaded(true, path, "");
   }
 
   /** Resolve target file DownloadBlob ("~" = privat app, else publik). */
@@ -1264,7 +1266,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       Holder h = holderOf(wid);
       if (h != null) {
         if (h.sslHandler != null) {
-          Shared.err(Tools_Webview.this, "Webview", wid,
+          Shared.err(Tools_Webview.this, "WebView", wid,
               "SSL bertumpuk: jawab ProceedSslError dulu");
           return;
         }
@@ -1372,7 +1374,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
           lvl = "";
         }
         int cur = Ids.currentOf(Ids.WEBVIEW);
-        Tools_Webview.this.ConsoleMessage(m, cur, line, src);
+        Tools_Webview.this.ConsoleMessage(cur, m, line, src);
         Tools_Webview.this.OnConsoleMessage(m, line, src, lvl);
       } catch (Exception e) {
         // abaikan
@@ -1616,29 +1618,29 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "Buat id webview unik baru (Number, siap pakai "
       + "ke CreateWebView). URUT PEMBUATAN.")
-  public int CreateWebviewId() {
+  public int CreateWebViewId() {
     int id = Ids.createFor(Ids.WEBVIEW);
     if (id < 1) {
-      Shared.err(this, "Webview", 0, "gagal buat id");
+      Shared.err(this, "WebView", 0, "gagal buat id");
     }
     return id;
   }
 
   @SimpleFunction(description = "SET: hapus SEMUA webview Tools_Webview "
-      + "(id ikut dilepas). Menembak WebviewRemoved satu per satu.")
-  public void SetClearWebviews() {
+      + "(id ikut dilepas). Menembak WebViewRemoved satu per satu.")
+  public void SetClearWebViews() {
     ArrayList<Integer> all;
     synchronized (viewLock) {
       all = new ArrayList<Integer>(holders.keySet());
     }
     for (int i = 0; i < all.size(); i = i + 1) {
-      RemoveWebView(all.get(i).intValue());
+      RemoveWebViewId(all.get(i).intValue());
     }
   }
 
   @SimpleFunction(description = "SET: hapus webview yang ada di dalam container "
-      + "ini saja. Menembak WebviewRemoved satu per satu.")
-  public void SetClearWebviewsIn(AndroidViewComponent container) {
+      + "ini saja. Menembak WebViewRemoved satu per satu.")
+  public void SetClearWebViewsIn(AndroidViewComponent container) {
     View root = null;
     try {
       if (container != null) {
@@ -1648,7 +1650,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       root = null;
     }
     if (root == null) {
-      Shared.err(this, "Webview", 0, "container tidak valid");
+      Shared.err(this, "WebView", 0, "container tidak valid");
       return;
     }
     ArrayList<Integer> gone = new ArrayList<Integer>();
@@ -1665,45 +1667,46 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       }
     }
     for (int i = 0; i < gone.size(); i = i + 1) {
-      RemoveWebView(gone.get(i).intValue());
+      RemoveWebViewId(gone.get(i).intValue());
     }
   }
 
   @SimpleFunction(description = "Semua id webview (URUT PEMBUATAN, index 1 = "
       + "pertama dibuat). Number semua.")
-  public List<Integer> GetWebviewIds() {
+  public List<Integer> GetWebViewIds() {
     return Ids.idsOf(Ids.WEBVIEW);
   }
 
-  @SimpleFunction(description = "Id webview yang aktif (URUT PEMBUATAN).")
-  public List<Integer> GetActiveWebviewIds() {
+  @SimpleFunction(description = "Id webview yang terdaftar (URUT PEMBUATAN). "
+      + "Kecuali yang sudah di-Remove.")
+  public List<Integer> GetActiveWebViewIds() {
     return Ids.activeIdsOf(Ids.WEBVIEW);
   }
 
   @SimpleFunction(description = "Id webview terakhir dibuat/ditampil. -1 bila "
       + "kosong. Number.")
-  public int CurrentWebviewId() {
+  public int CurrentWebViewId() {
     return Ids.currentOf(Ids.WEBVIEW);
   }
 
   @SimpleFunction(description = "Id index 1 = PERTAMA DIBUAT. -1 bila kosong.")
-  public int GetFirstWebviewId() {
+  public int GetFirstWebViewId() {
     return Ids.firstOf(Ids.WEBVIEW);
   }
 
   @SimpleFunction(description = "Id TERAKHIR DIBUAT. -1 bila kosong.")
-  public int GetLastWebviewId() {
+  public int GetLastWebViewId() {
     return Ids.lastOf(Ids.WEBVIEW);
   }
 
   @SimpleFunction(description = "Id yang dibuat TEPAT SEBELUM id ini. -1 bila "
       + "tidak ada. Number.")
-  public int GetPreviousWebviewId(int id) {
+  public int GetPreviousWebViewId(int id) {
     return Ids.previousOf(Ids.WEBVIEW, id);
   }
 
   @SimpleFunction(description = "True bila id webview ini masih ada. Number.")
-  public boolean IsWebviewIdActive(int id) {
+  public boolean IsWebViewIdActive(int id) {
     return Ids.isActive(Ids.WEBVIEW, id);
   }
 
@@ -1714,7 +1717,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   public void LoadHtmlById(final int id, final String html) {
     final WebView w = viewOf(id);
     if (w == null) {
-      Shared.err(this, "Webview", id, "id tidak ada");
+      Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
     try {
@@ -1725,14 +1728,14 @@ public class Tools_Webview extends AndroidNonvisibleComponent
                 "text/html", "UTF-8", null);
           } catch (Exception e) {
             String m = e.getMessage();
-            Shared.err(Tools_Webview.this, "Webview", id,
+            Shared.err(Tools_Webview.this, "WebView", id,
                 m == null ? "gagal load" : m);
           }
         }
       });
     } catch (Exception e) {
       String m = e.getMessage();
-      Shared.err(this, "Webview", id, m == null ? "gagal load" : m);
+      Shared.err(this, "WebView", id, m == null ? "gagal load" : m);
     }
   }
 
@@ -1740,7 +1743,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   public void GoBack(final int id) {
     final WebView w = viewOf(id);
     if (w == null) {
-      Shared.err(this, "Webview", id, "id tidak ada");
+      Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
     try {
@@ -1764,7 +1767,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   public void GoForward(final int id) {
     final WebView w = viewOf(id);
     if (w == null) {
-      Shared.err(this, "Webview", id, "id tidak ada");
+      Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
     try {
@@ -1789,7 +1792,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     final Holder h = holderOf(id);
     final WebView w = viewOf(id);
     if (w == null) {
-      Shared.err(this, "Webview", id, "id tidak ada");
+      Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
     try {
@@ -1850,7 +1853,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "URL sekarang. Kosong bila id tidak ada.")
-  public String GetWebviewUrl(int id) {
+  public String GetWebViewUrl(int id) {
     try {
       WebView w = viewOf(id);
       if (w == null) {
@@ -1864,7 +1867,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "Judul halaman sekarang. Kosong bila tidak ada.")
-  public String GetWebviewTitle(int id) {
+  public String GetWebViewTitle(int id) {
     try {
       WebView w = viewOf(id);
       if (w == null) {
@@ -1878,7 +1881,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "Progres load 0-100. -1 bila id tidak ada.")
-  public int GetWebviewProgress(int id) {
+  public int GetWebViewProgress(int id) {
     try {
       WebView w = viewOf(id);
       if (w == null) {
@@ -1895,10 +1898,10 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   @SimpleFunction(description = "CALL: jalankan JavaScript di webview ber-id. "
       + "Hasil string (JSON-quoted) lewat AfterJavascriptEvaluated(id, "
       + "result).")
-  public void EvaluateJavascriptById(final int id, final String script) {
+  public void EvaluateJavaScriptById(final int id, final String script) {
     final WebView w = viewOf(id);
     if (w == null) {
-      Shared.err(this, "Webview", id, "id tidak ada");
+      Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
     try {
@@ -1913,28 +1916,28 @@ public class Tools_Webview extends AndroidNonvisibleComponent
                     }
                   });
             } else {
-              Shared.err(Tools_Webview.this, "Webview", id,
+              Shared.err(Tools_Webview.this, "WebView", id,
                   "butuh Android 4.4+");
             }
           } catch (Exception e) {
             String m = e.getMessage();
-            Shared.err(Tools_Webview.this, "Webview", id,
+            Shared.err(Tools_Webview.this, "WebView", id,
                 m == null ? "JS gagal" : m);
           }
         }
       });
     } catch (Exception e) {
       String m = e.getMessage();
-      Shared.err(this, "Webview", id, m == null ? "JS gagal" : m);
+      Shared.err(this, "WebView", id, m == null ? "JS gagal" : m);
     }
   }
 
   @SimpleFunction(description = "SET: tulis WebViewString webview ber-id "
       + "(dibaca JS via AppInventor.getWebViewString). Tanpa feedback.")
-  public void SetWebviewString(int id, String text) {
+  public void SetWebViewString(int id, String text) {
     Holder h = holderOf(id);
     if (h == null) {
-      Shared.err(this, "Webview", id, "id tidak ada");
+      Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
     h.webViewString = text == null ? "" : text;
@@ -1942,7 +1945,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "Baca WebViewString webview ber-id (ditulis JS "
       + "via AppInventor.setWebViewString).")
-  public String GetWebviewString(int id) {
+  public String GetWebViewString(int id) {
     Holder h = holderOf(id);
     return h == null ? "" : h.webViewString;
   }
@@ -1951,10 +1954,10 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "SET: tampil/sembunyi webview ber-id. false = "
       + "GONE. Tanpa feedback.")
-  public void SetWebviewVisible(final int id, final boolean visible) {
+  public void SetWebViewVisible(final int id, final boolean visible) {
     final WebView w = viewOf(id);
     if (w == null) {
-      Shared.err(this, "Webview", id, "id tidak ada");
+      Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
     try {
@@ -1973,7 +1976,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "True bila webview ber-id sedang tampil.")
-  public boolean IsWebviewVisible(int id) {
+  public boolean IsWebViewVisible(int id) {
     try {
       WebView w = viewOf(id);
       return w != null && w.getVisibility() == View.VISIBLE;
@@ -1984,11 +1987,11 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "SET: atur lebar+tinggi webview ber-id. Angka "
       + "MIT: -2 isi, -1 otomatis, positif pixel. Tanpa feedback.")
-  public void SetWebviewSize(final int id, final int width,
+  public void SetWebViewSize(final int id, final int width,
       final int height) {
     final WebView w = viewOf(id);
     if (w == null) {
-      Shared.err(this, "Webview", id, "id tidak ada");
+      Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
     try {
@@ -2016,7 +2019,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "Lebar webview ber-id (angka MIT). -3 bila "
       + "tidak ada.")
-  public int GetWebviewWidth(int id) {
+  public int GetWebViewWidth(int id) {
     try {
       WebView w = viewOf(id);
       if (w == null || w.getLayoutParams() == null) {
@@ -2030,7 +2033,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "Tinggi webview ber-id (angka MIT). -3 bila "
       + "tidak ada.")
-  public int GetWebviewHeight(int id) {
+  public int GetWebViewHeight(int id) {
     try {
       WebView w = viewOf(id);
       if (w == null || w.getLayoutParams() == null) {
@@ -2046,10 +2049,10 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "SET: nyala/mati JavaScript webview ber-id. "
       + "Tanpa feedback.")
-  public void SetWebviewJavaScript(final int id, final boolean enabledNow) {
+  public void SetWebViewJavaScript(final int id, final boolean enabledNow) {
     final WebView w = viewOf(id);
     if (w == null) {
-      Shared.err(this, "Webview", id, "id tidak ada");
+      Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
     try {
@@ -2068,7 +2071,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "True bila JavaScript webview ber-id nyala.")
-  public boolean IsWebviewJavaScript(int id) {
+  public boolean IsWebViewJavaScript(int id) {
     try {
       WebView w = viewOf(id);
       return w != null && w.getSettings().getJavaScriptEnabled();
@@ -2079,10 +2082,10 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "SET: mode desktop webview ber-id (tukar "
       + "Android/Mobile di user-agent). Tanpa feedback.")
-  public void SetWebviewDesktop(final int id, final boolean desktop) {
+  public void SetWebViewDesktop(final int id, final boolean desktop) {
     final WebView w = viewOf(id);
     if (w == null) {
-      Shared.err(this, "Webview", id, "id tidak ada");
+      Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
     try {
@@ -2113,17 +2116,17 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "SET: AdBlock webview ber-id (true = ikut "
       + "Tools_AdBlock global). Tanpa feedback.")
-  public void SetWebviewAdBlock(int id, boolean useAdBlock) {
+  public void SetWebViewAdBlock(int id, boolean useAdBlock) {
     Holder h = holderOf(id);
     if (h == null) {
-      Shared.err(this, "Webview", id, "id tidak ada");
+      Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
     h.adBlock = useAdBlock;
   }
 
   @SimpleFunction(description = "True bila AdBlock webview ber-id nyala.")
-  public boolean IsWebviewAdBlock(int id) {
+  public boolean IsWebViewAdBlock(int id) {
     Holder h = holderOf(id);
     return h != null && h.adBlock;
   }
@@ -2135,7 +2138,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   public void UploadFile(int id, String contentUri) {
     Holder h = holderOf(id);
     if (h == null) {
-      Shared.err(this, "Webview", id, "id tidak ada");
+      Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
     try {
@@ -2151,7 +2154,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       }
     } catch (Exception e) {
       String m = e.getMessage();
-      Shared.err(this, "Webview", id, m == null ? "upload gagal" : m);
+      Shared.err(this, "WebView", id, m == null ? "upload gagal" : m);
     }
   }
 
@@ -2205,7 +2208,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleProperty(description = "Jawab izin web (kamera/mic) webview aktif. "
-      + "true = grant, false = deny.")
+      + "true = grant, false = deny. Beda dengan GrantPermission (berbasis teks).")
   public void GrantWebPermission(boolean grant) {
     try {
       int cur = Ids.currentOf(Ids.WEBVIEW);
@@ -2322,22 +2325,22 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "Buat + tampilkan webview kosong ber-id ke layout "
-      + "(MATCH_PARENT, about:blank). Id NUMBER (pakai CreateWebviewId). "
-      + "Ukuran via SetWebviewSize; muat link via GoToUrl(id, url). "
-      + "Sukses menembak WebviewShown; gagal via ErrorOccurred.")
+      + "(MATCH_PARENT, about:blank). Id NUMBER (pakai CreateWebViewId). "
+      + "Ukuran via SetWebViewSize; muat link via GoToUrl(id, url). "
+      + "Sukses menembak WebViewShown; gagal via ErrorOccurred.")
   public void CreateWebView(final AndroidViewComponent container, final int id) {
     if (id < 1) {
-      Shared.err(this, "Webview", id, "id harus >= 1 (pakai CreateWebviewId)");
+      Shared.err(this, "WebView", id, "id harus >= 1 (pakai CreateWebViewId)");
       return;
     }
     if (!Ids.register(Ids.WEBVIEW, id)) {
-      Shared.err(this, "Webview", id, "ID " + id + " sedang dipakai webview lain");
+      Shared.err(this, "WebView", id, "ID " + id + " sedang dipakai webview lain");
       return;
     }
     synchronized (viewLock) {
       Holder old = holders.get(Integer.valueOf(id));
       if (old != null && old.view != null) {
-        Shared.err(this, "Webview", id, "ID " + id + " masih tampil "
+        Shared.err(this, "WebView", id, "ID " + id + " masih tampil "
             + "(Remove dulu)");
         return;
       }
@@ -2350,7 +2353,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
             if (vg == null) {
               Ids.setActive(Ids.WEBVIEW, id, false);
               Ids.unregister(Ids.WEBVIEW, id);
-              Shared.err(Tools_Webview.this, "Webview", id,
+              Shared.err(Tools_Webview.this, "WebView", id,
                   "layout tidak valid");
               return;
             }
@@ -2367,12 +2370,12 @@ public class Tools_Webview extends AndroidNonvisibleComponent
             vg.addView(w, lp);
             Ids.setActive(Ids.WEBVIEW, id, true);
             loadSource(w, "about:blank");
-            WebviewShown(id, "about:blank");
+            WebViewShown(id, "about:blank");
           } catch (Exception e) {
             String m = e.getMessage();
             Ids.setActive(Ids.WEBVIEW, id, false);
             Ids.unregister(Ids.WEBVIEW, id);
-            Shared.err(Tools_Webview.this, "Webview", id,
+            Shared.err(Tools_Webview.this, "WebView", id,
                 m == null ? "gagal tampil" : m);
           }
         }
@@ -2381,7 +2384,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       String m = e.getMessage();
       Ids.setActive(Ids.WEBVIEW, id, false);
       Ids.unregister(Ids.WEBVIEW, id);
-      Shared.err(this, "Webview", id, m == null ? "gagal tampil" : m);
+      Shared.err(this, "WebView", id, m == null ? "gagal tampil" : m);
     }
     // Plug-and-play: bila AdBlock global sudah nyala tapi data masih kosong,
     // mulai unduh cakupan otomatis (event opsional, proteksi jalan sendiri).
@@ -2435,7 +2438,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     return Tools_AdBlock.enabled;
   }
 
-  @SimpleFunction(description = "CALL: download + gabung SEMUA sumber (27 bawaan "
+  @SimpleFunction(description = "CALL: download + gabung SEMUA sumber (26 bawaan "
       + "atau custom via SetAdBlockSources) + pisah ke 4 ember. Hasil lewat "
       + "AdBlockUpdated(success, totalHost, totalRule, totalWhite, "
       + "totalCosmetic, message). Progres lewat AdBlockProgressChanged "
@@ -2522,7 +2525,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "SET: buang 1 URL dari daftar custom. "
-      + "Aturan yang sudah masuk ember tetap sampai ClearAdBlockerData. "
+      + "Aturan yang sudah masuk ember tetap sampai SetClearAdBlock. "
       + "Tanpa feedback.")
   public void RemoveAdBlockSource(String url) {
     try {
@@ -3087,7 +3090,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "SET: buang SEMUA koleksi manual (+ efeknya "
       + "di ember). Langganan + cache tetap. Tanpa feedback.")
-  public void ClearManualRules() {
+  public void SetClearManualRules() {
     try {
       Tools_AdBlock.clearManualAll();
     } catch (Exception e) {
@@ -3172,7 +3175,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   public void WebView(final int id) {
     final WebView w = viewOf(id);
     if (w == null) {
-      Shared.err(this, "Webview", id, "id tidak ada");
+      Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
     Ids.setCurrent(Ids.WEBVIEW, id);
@@ -3204,7 +3207,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   public void GoToUrl(final int id, String url) {
     final WebView w = viewOf(id);
     if (w == null) {
-      Shared.err(this, "Webview", id, "id tidak ada");
+      Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
     final Holder h = holderOf(id);
@@ -3217,14 +3220,14 @@ public class Tools_Webview extends AndroidNonvisibleComponent
             loadSource(w, u);
           } catch (Exception e) {
             String m = e.getMessage();
-            Shared.err(Tools_Webview.this, "Webview", id,
+            Shared.err(Tools_Webview.this, "WebView", id,
                 m == null ? "gagal load" : m);
           }
         }
       });
     } catch (Exception e) {
       String m = e.getMessage();
-      Shared.err(this, "Webview", id, m == null ? "gagal load" : m);
+      Shared.err(this, "WebView", id, m == null ? "gagal load" : m);
     }
   }
 
@@ -3235,7 +3238,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   public void GoToUrlWithHeaders(final int id, String url, Object headers) {
     final WebView w = viewOf(id);
     if (w == null) {
-      Shared.err(this, "Webview", id, "id tidak ada");
+      Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
     final Holder h = holderOf(id);
@@ -3253,14 +3256,14 @@ public class Tools_Webview extends AndroidNonvisibleComponent
             }
           } catch (Exception e) {
             String e2 = e.getMessage();
-            Shared.err(Tools_Webview.this, "Webview", id,
+            Shared.err(Tools_Webview.this, "WebView", id,
                 e2 == null ? "gagal load" : e2);
           }
         }
       });
     } catch (Exception e) {
       String m2 = e.getMessage();
-      Shared.err(this, "Webview", id, m2 == null ? "gagal load" : m2);
+      Shared.err(this, "WebView", id, m2 == null ? "gagal load" : m2);
     }
   }
 
@@ -3271,7 +3274,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     final Holder h = curHolder();
     final WebView w = h == null ? null : h.view;
     if (w == null) {
-      Shared.err(this, "Webview", 0, "tidak ada current (SetWebView dulu)");
+      Shared.err(this, "WebView", 0, "tidak ada current (WebView(id) dulu)");
       return;
     }
     final String s = html == null ? "" : html;
@@ -3283,14 +3286,14 @@ public class Tools_Webview extends AndroidNonvisibleComponent
             w.loadDataWithBaseURL(null, s, "text/html", "UTF-8", null);
           } catch (Exception e) {
             String m = e.getMessage();
-            Shared.err(Tools_Webview.this, "Webview", curId(),
+            Shared.err(Tools_Webview.this, "WebView", curId(),
                 m == null ? "gagal load" : m);
           }
         }
       });
     } catch (Exception e) {
       String m = e.getMessage();
-      Shared.err(this, "Webview", curId(), m == null ? "gagal load" : m);
+      Shared.err(this, "WebView", curId(), m == null ? "gagal load" : m);
     }
   }
 
@@ -3300,10 +3303,10 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     final int id = curId();
     final WebView w = viewOf(id);
     if (w == null) {
-      Shared.err(this, "Webview", 0, "tidak ada current (SetWebView dulu)");
+      Shared.err(this, "WebView", 0, "tidak ada current (WebView(id) dulu)");
       return;
     }
-    EvaluateJavascriptById(id, script);
+    EvaluateJavaScriptById(id, script);
   }
 
   @SimpleFunction(description = "True bila CURRENT bisa mundur sekian "
@@ -3363,16 +3366,16 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "Hapus webview ber-id (lepas view + lepas id "
-      + "dari pool, bisa dipakai lagi). Sukses menembak WebviewRemoved; "
+      + "dari pool, bisa dipakai lagi). Sukses menembak WebViewRemoved; "
       + "tidak ada = diam.")
-  public void RemoveWebView(int id) {
+  public void RemoveWebViewId(int id) {
     boolean existed;
     synchronized (viewLock) {
       existed = holders.containsKey(Integer.valueOf(id));
     }
     clearStatic(id);
     if (existed) {
-      WebviewRemoved(id);
+      WebViewRemoved(id);
     }
   }
 
@@ -3384,7 +3387,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   public void Find(String string) {
     final WebView w = curView();
     if (w == null) {
-      Shared.err(this, "Webview", 0, "tidak ada current (SetWebView dulu)");
+      Shared.err(this, "WebView", 0, "tidak ada current (WebView(id) dulu)");
       return;
     }
     final String s = string == null ? "" : string;
@@ -3429,7 +3432,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "SET: hapus highlight hasil cari di CURRENT. "
       + "Tanpa feedback.")
-  public void ClearMatches() {
+  public void SetClearMatches() {
     final WebView w = curView();
     if (w == null) {
       return;
@@ -3451,7 +3454,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "SET: hapus data form webview ber-id. Tanpa "
       + "feedback.")
-  public void ClearFormData(final int id) {
+  public void SetClearFormData(final int id) {
     final WebView w = viewOf(id);
     if (w == null) {
       return;
@@ -3473,7 +3476,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "SET: hapus riwayat internal webview ber-id. "
       + "Tanpa feedback.")
-  public void ClearInternalHistory(final int id) {
+  public void SetClearInternalHistory(final int id) {
     final WebView w = viewOf(id);
     if (w == null) {
       return;
@@ -3495,7 +3498,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "SET: hapus cache resource CURRENT. Tanpa "
       + "feedback.")
-  public void ClearCache() {
+  public void SetClearCache() {
     final WebView w = curView();
     if (w == null) {
       return;
@@ -3517,7 +3520,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "SET: hapus semua preferensi lokasi. Tanpa "
       + "feedback.")
-  public void ClearLocation() {
+  public void SetClearLocation() {
     try {
       GeolocationPermissions.getInstance().clearAll();
     } catch (Exception e) {
@@ -3573,7 +3576,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "Tinggi konten HTML CURRENT (dp). -1 bila "
       + "tidak ada current.")
-  public int ContentHeight() {
+  public int GetContentHeight() {
     try {
       WebView w = curView();
       return w == null ? -1 : d2p(w.getContentHeight());
@@ -3668,34 +3671,12 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "SET: zoom CURRENT sejauh persen. Tanpa "
-      + "feedback.")
-  public void ZoomBy(final int zoomP) {
-    final WebView w = curView();
-    if (w == null) {
-      return;
-    }
-    try {
-      form.runOnUiThread(new Runnable() {
-        public void run() {
-          try {
-            w.zoomBy((float) zoomP);
-          } catch (Exception e) {
-            // abaikan
-          }
-        }
-      });
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
-
   @SimpleFunction(description = "SET: jeda rendering webview ber-id "
       + "(animasi/geolokasi). Tanpa feedback.")
   public void PauseWebView(final int id) {
     final WebView w = viewOf(id);
     if (w == null) {
-      Shared.err(this, "Webview", id, "id tidak ada");
+      Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
     try {
@@ -3718,7 +3699,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   public void ResumeWebView(final int id) {
     final WebView w = viewOf(id);
     if (w == null) {
-      Shared.err(this, "Webview", id, "id tidak ada");
+      Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
     try {
@@ -3773,14 +3754,9 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "Jawab geolokasi CURRENT (allow + remember). "
-      + "Sama logika dengan AllowGeolocation.")
-  public void AllowGeolocationAccess(boolean allow, boolean remember) {
-    AllowGeolocation(allow, remember);
-  }
-
   @SimpleProperty(description = "SET: beri/tolak izin web CURRENT. Kosong = "
-      + "tolak; isi apa pun = beri semua yang diminta. Tanpa feedback.")
+      + "tolak; isi apa pun = beri semua yang diminta. Tanpa feedback. Beda "
+      + "dengan GrantWebPermission (boolean grant/deny).")
   public void GrantPermission(final String permissions) {
     final Holder h = curHolder();
     if (h == null || h.permReq == null) {
@@ -3815,6 +3791,25 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     ProceedHttpAuth(curId(), username, password);
   }
 
+  @SimpleFunction(description = "Jawab SSL error CURRENT.")
+  public void ProceedSslErrorRequest(boolean proceed) {
+    Holder h = curHolder();
+    if (h == null || h.sslHandler == null) {
+      return;
+    }
+    try {
+      if (proceed) {
+        h.sslHandler.proceed();
+      } else {
+        h.sslHandler.cancel();
+      }
+    } catch (Exception e) {
+      // abaikan
+    } finally {
+      h.sslHandler = null;
+    }
+  }
+
   // ================= blok Sunny: cookie + arsip + shortcut + post =================
 
   @SimpleFunction(description = "Cookie untuk URL ini (kosong bila tidak "
@@ -3846,7 +3841,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "CALL: hapus semua cookie. Hasil via "
-      + "CookiesRemoved(successful).")
+      + "CookiesRemoved(success).")
   public void ClearCookies() {
     try {
       CookieManager cm = CookieManager.getInstance();
@@ -3867,7 +3862,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       }
     } catch (Exception e) {
       String m = e.getMessage();
-      Shared.err(this, "Webview", 0, m == null ? "cookie gagal" : m);
+      Shared.err(this, "WebView", 0, m == null ? "cookie gagal" : m);
     }
   }
 
@@ -3876,16 +3871,16 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   public void SaveArchive(final String dir) {
     final WebView w = curView();
     if (w == null) {
-      Shared.err(this, "Webview", 0, "tidak ada current (SetWebView dulu)");
+      Shared.err(this, "WebView", 0, "tidak ada current (WebView(id) dulu)");
       return;
     }
     final String d = dir == null ? "" : dir.trim();
     if (d.length() == 0) {
-      Shared.err(this, "Webview", 0, "dir kosong");
+      Shared.err(this, "WebView", 0, "dir kosong");
       return;
     }
     if (Build.VERSION.SDK_INT < 19) {
-      Shared.err(this, "Webview", 0, "butuh Android 4.4+");
+      Shared.err(this, "WebView", 0, "butuh Android 4.4+");
       return;
     }
     try {
@@ -3903,14 +3898,14 @@ public class Tools_Webview extends AndroidNonvisibleComponent
             });
           } catch (Exception e) {
             String m = e.getMessage();
-            Shared.err(Tools_Webview.this, "Webview", curId(),
+            Shared.err(Tools_Webview.this, "WebView", curId(),
                 m == null ? "arsip gagal" : m);
           }
         }
       });
     } catch (Exception e) {
       String m = e.getMessage();
-      Shared.err(this, "Webview", curId(), m == null ? "arsip gagal" : m);
+      Shared.err(this, "WebView", curId(), m == null ? "arsip gagal" : m);
     }
   }
 
@@ -3921,7 +3916,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "CALL: buat shortcut situs di layar utama "
-      + "(iconPath = file gambar). Tanpa return; gagal via ErrorOccurred.")
+      + "(iconPath = file gambar). Hasil via ShortcutCreated.")
   public void CreateShortcut(String url, String iconPath, String title) {
     try {
       final String u = url == null ? "" : url.trim();
@@ -3933,7 +3928,8 @@ public class Tools_Webview extends AndroidNonvisibleComponent
         img = null;
       }
       if (u.length() == 0 || img == null) {
-        Shared.err(this, "Webview", 0, "url/icon tidak valid");
+        Shared.err(this, "WebView", 0, "url/icon tidak valid");
+        ShortcutCreated(false, "url/icon tidak valid");
         return;
       }
       String scr = "";
@@ -3967,7 +3963,8 @@ public class Tools_Webview extends AndroidNonvisibleComponent
         cls = "";
       }
       if (cls.length() == 0) {
-        Shared.err(this, "Webview", 0, "activity tidak ketemu");
+        Shared.err(this, "WebView", 0, "activity tidak ketemu");
+        ShortcutCreated(false, "activity tidak ketemu");
         return;
       }
       Intent intent = new Intent();
@@ -3989,11 +3986,13 @@ public class Tools_Webview extends AndroidNonvisibleComponent
         installer.putExtra(Intent.EXTRA_SHORTCUT_ICON, img);
         installer.putExtra("duplicate", false);
         context.sendBroadcast(installer);
+        ShortcutCreated(true, "");
       } else {
         ShortcutManager sm = (ShortcutManager) context.getSystemService(
             Context.SHORTCUT_SERVICE);
         if (sm == null || !sm.isRequestPinShortcutSupported()) {
-          Shared.err(this, "Webview", 0, "pin shortcut tak didukung");
+          Shared.err(this, "WebView", 0, "pin shortcut tak didukung");
+          ShortcutCreated(false, "pin shortcut tak didukung");
           return;
         }
         ShortcutInfo info = new ShortcutInfo.Builder(context, t)
@@ -4006,10 +4005,13 @@ public class Tools_Webview extends AndroidNonvisibleComponent
         }
         PendingIntent pi = PendingIntent.getBroadcast(context, 0, cb, fl);
         sm.requestPinShortcut(info, pi.getIntentSender());
+        ShortcutCreated(true, "");
       }
     } catch (Exception e) {
       String m = e.getMessage();
-      Shared.err(this, "Webview", 0, m == null ? "shortcut gagal" : m);
+      String fm = m == null ? "shortcut gagal" : m;
+      Shared.err(this, "WebView", 0, fm);
+      ShortcutCreated(false, fm);
     }
   }
 
@@ -4018,7 +4020,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   public void PostData(String url, String data) {
     final WebView w = curView();
     if (w == null) {
-      Shared.err(this, "Webview", 0, "tidak ada current (SetWebView dulu)");
+      Shared.err(this, "WebView", 0, "tidak ada current (WebView(id) dulu)");
       return;
     }
     final String u = url == null ? "" : url;
@@ -4030,14 +4032,14 @@ public class Tools_Webview extends AndroidNonvisibleComponent
             w.postUrl(u, d.getBytes("UTF-8"));
           } catch (Exception e) {
             String m = e.getMessage();
-            Shared.err(Tools_Webview.this, "Webview", curId(),
+            Shared.err(Tools_Webview.this, "WebView", curId(),
                 m == null ? "post gagal" : m);
           }
         }
       });
     } catch (Exception e) {
       String m = e.getMessage();
-      Shared.err(this, "Webview", curId(), m == null ? "post gagal" : m);
+      Shared.err(this, "WebView", curId(), m == null ? "post gagal" : m);
     }
   }
 
@@ -4055,7 +4057,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "SET: buang semua custom headers. Tanpa "
       + "feedback.")
-  public void ClearCustomHeaders() {
+  public void SetClearCustomHeaders() {
     synchronized (viewLock) {
       customHeaders.clear();
     }
@@ -4076,7 +4078,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "SET: hapus filter domain header. Tanpa "
       + "feedback.")
-  public void ClearHeaderDomains() {
+  public void SetClearHeaderDomains() {
     synchronized (viewLock) {
       headerDomains.clear();
     }
@@ -4177,12 +4179,12 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     WebView w = viewOf(id);
     Holder h = holderOf(id);
     if (w == null || h == null) {
-      Shared.err(this, "Webview", id, "id tidak ada");
+      Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
     Message m = h.newWindowMsg;
     if (m == null) {
-      Shared.err(this, "Webview", id, "tidak ada popup tertunda");
+      Shared.err(this, "WebView", id, "tidak ada popup tertunda");
       return;
     }
     try {
@@ -4191,7 +4193,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       m.sendToTarget();
     } catch (Exception e) {
       String s = e.getMessage();
-      Shared.err(this, "Webview", id, s == null ? "gagal" : s);
+      Shared.err(this, "WebView", id, s == null ? "gagal" : s);
     } finally {
       h.newWindowMsg = null;
     }
@@ -4217,20 +4219,20 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   @SimpleFunction(description = "CALL: unduh file ke folder. url blob: = "
       + "diekstrak via JS lalu disimpan; http(s) = DownloadManager. "
       + "downloadDir \"~...\" = privat app, else publik. Hasil via "
-      + "BlobFileDownloaded(filePath); gagal via ErrorOccurred.")
+      + "BlobFileDownloaded(success, filePath, message).")
   public void DownloadBlob(final String url, final String mimeType,
       final String fileName, final String downloadDir) {
     final String u = url == null ? "" : url.trim();
     final String fn = fileName == null ? "" : fileName.trim();
     final String dd = downloadDir == null ? "" : downloadDir.trim();
     if (u.length() == 0) {
-      Shared.err(this, "Webview", 0, "url kosong");
+      Shared.err(this, "WebView", 0, "url kosong");
       return;
     }
     if (u.startsWith("blob:")) {
       final WebView w = curView();
       if (w == null) {
-        Shared.err(this, "Webview", 0, "tidak ada current (SetWebView dulu)");
+        Shared.err(this, "WebView", 0, "tidak ada current (WebView(id) dulu)");
         return;
       }
       blobPending = true;
@@ -4251,24 +4253,24 @@ public class Tools_Webview extends AndroidNonvisibleComponent
               if (Build.VERSION.SDK_INT >= 19) {
                 w.evaluateJavascript(js, null);
               } else {
-                Shared.err(Tools_Webview.this, "Webview", 0,
+                Shared.err(Tools_Webview.this, "WebView", 0,
                     "butuh Android 4.4+");
               }
             } catch (Exception e) {
               String m = e.getMessage();
-              Shared.err(Tools_Webview.this, "Webview", 0,
+              Shared.err(Tools_Webview.this, "WebView", 0,
                   m == null ? "blob gagal" : m);
             }
           }
         });
       } catch (Exception e) {
         String m = e.getMessage();
-        Shared.err(this, "Webview", 0, m == null ? "blob gagal" : m);
+        Shared.err(this, "WebView", 0, m == null ? "blob gagal" : m);
       }
       return;
     }
     if (!(u.startsWith("http://") || u.startsWith("https://"))) {
-      Shared.err(this, "Webview", 0, "skema tak didukung");
+      Shared.err(this, "WebView", 0, "skema tak didukung");
       return;
     }
     final String mt = mimeType == null ? "" : mimeType;
@@ -4371,9 +4373,10 @@ public class Tools_Webview extends AndroidNonvisibleComponent
             form.runOnUiThread(new Runnable() {
               public void run() {
                 if (fFail.length() > 0) {
-                  Shared.err(Tools_Webview.this, "Webview", 0, fFail);
+                  Shared.err(Tools_Webview.this, "WebView", 0, fFail);
+                  BlobFileDownloaded(false, "", fFail);
                 } else {
-                  BlobFileDownloaded(fPath);
+                  BlobFileDownloaded(true, fPath, "");
                 }
               }
             });
@@ -4384,7 +4387,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       });
     } catch (Exception e) {
       String m = e.getMessage();
-      Shared.err(this, "Webview", 0, m == null ? "unduhan gagal" : m);
+      Shared.err(this, "WebView", 0, m == null ? "unduhan gagal" : m);
     }
   }
 
@@ -4417,7 +4420,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   private void loadFilterFromUrl(final String u) {
     if (u.length() == 0) {
-      Shared.err(this, "Webview", 0, "url kosong");
+      Shared.err(this, "WebView", 0, "url kosong");
       return;
     }
     try {
@@ -4429,7 +4432,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       });
     } catch (Exception e) {
       String m = e.getMessage();
-      Shared.err(this, "Webview", 0, m == null ? "gagal" : m);
+      Shared.err(this, "WebView", 0, m == null ? "gagal" : m);
     }
   }
 
@@ -4439,7 +4442,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       p = p.substring(2);
     }
     if (p.length() == 0) {
-      Shared.err(this, "Webview", 0, "asset kosong");
+      Shared.err(this, "WebView", 0, "asset kosong");
       return;
     }
     final String fp = p;
@@ -4468,13 +4471,13 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       });
     } catch (Exception e) {
       String m = e.getMessage();
-      Shared.err(this, "Webview", 0, m == null ? "gagal" : m);
+      Shared.err(this, "WebView", 0, m == null ? "gagal" : m);
     }
   }
 
   private void loadFilterFromFile(final java.io.File f) {
     if (!f.exists()) {
-      Shared.err(this, "Webview", 0, "file tidak ada");
+      Shared.err(this, "WebView", 0, "file tidak ada");
       return;
     }
     try {
@@ -4502,7 +4505,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       });
     } catch (Exception e) {
       String m = e.getMessage();
-      Shared.err(this, "Webview", 0, m == null ? "gagal" : m);
+      Shared.err(this, "WebView", 0, m == null ? "gagal" : m);
     }
   }
 
@@ -4553,7 +4556,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   public void RequestSslCertificate() {
     final WebView w = curView();
     if (w == null) {
-      Shared.err(this, "Webview", 0, "tidak ada current (SetWebView dulu)");
+      Shared.err(this, "WebView", 0, "tidak ada current (WebView(id) dulu)");
       return;
     }
     try {
@@ -4587,14 +4590,14 @@ public class Tools_Webview extends AndroidNonvisibleComponent
             }
           } catch (Exception e) {
             String m = e.getMessage();
-            Shared.err(Tools_Webview.this, "Webview", curId(),
+            Shared.err(Tools_Webview.this, "WebView", curId(),
                 m == null ? "sertifikat gagal" : m);
           }
         }
       });
     } catch (Exception e) {
       String m = e.getMessage();
-      Shared.err(this, "Webview", curId(),
+      Shared.err(this, "WebView", curId(),
           m == null ? "sertifikat gagal" : m);
     }
   }
@@ -4712,7 +4715,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleProperty(description = "SET: nyala/mati gerbang AdBlock global "
-      + "(AND dengan SetWebviewAdBlock per-id). CUKUP nyalakan ini, pasang "
+      + "(AND dengan SetWebViewAdBlock per-id). CUKUP nyalakan ini, pasang "
       + "di bawah CreateWebview: data kosong = OTOMATIS unduh semua "
       + "penyedia (semua tipe, interval Auto) di background. Semua webview "
       + "langsung terlindungi; event Got*/AdBlockUpdated opsional, tak "
@@ -5507,13 +5510,13 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   // ================= events =================
 
   @SimpleEvent(description = "Webview jadi: id + sumber. Number.")
-  public void WebviewShown(int id, String source) {
-    Shared.fire(this, "WebviewShown", Integer.valueOf(id), source);
+  public void WebViewShown(int id, String source) {
+    Shared.fire(this, "WebViewShown", Integer.valueOf(id), source);
   }
 
   @SimpleEvent(description = "Webview dilepas: id yang hilang. Number.")
-  public void WebviewRemoved(int id) {
-    Shared.fire(this, "WebviewRemoved", Integer.valueOf(id));
+  public void WebViewRemoved(int id) {
+    Shared.fire(this, "WebViewRemoved", Integer.valueOf(id));
   }
 
   @SimpleEvent(description = "Load mulai: id + url.")
@@ -5566,7 +5569,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleEvent(description = "Console halaman: id + pesan + baris + sumber.")
-  public void ConsoleMessage(String message, int id, int line,
+  public void ConsoleMessage(int id, String message, int line,
       String source) {
     Shared.fire(this, "ConsoleMessage", Integer.valueOf(id), message,
         Integer.valueOf(line), source);
@@ -5626,14 +5629,22 @@ public class Tools_Webview extends AndroidNonvisibleComponent
         filePath);
   }
 
-  @SimpleEvent(description = "Unduhan DownloadBlob selesai: path file.")
-  public void BlobFileDownloaded(String filePath) {
-    Shared.fire(this, "BlobFileDownloaded", filePath);
+  @SimpleEvent(description = "Shortcut situs selesai: success + message.")
+  public void ShortcutCreated(boolean success, String message) {
+    Shared.fire(this, "ShortcutCreated", Boolean.valueOf(success), message);
   }
 
-  @SimpleEvent(description = "Hasil ClearCookies: true bila cookie dibuang.")
-  public void CookiesRemoved(boolean successful) {
-    Shared.fire(this, "CookiesRemoved", Boolean.valueOf(successful));
+  @SimpleEvent(description = "Unduhan DownloadBlob selesai: success + path file "
+      + "(kosong bila gagal) + message.")
+  public void BlobFileDownloaded(boolean success, String filePath,
+      String message) {
+    Shared.fire(this, "BlobFileDownloaded", Boolean.valueOf(success),
+        filePath, message);
+  }
+
+  @SimpleEvent(description = "Hasil ClearCookies: success (true bila cookie dibuang).")
+  public void CookiesRemoved(boolean success) {
+    Shared.fire(this, "CookiesRemoved", Boolean.valueOf(success));
   }
 
   @SimpleEvent(description = "Hasil Find: id + ordinal aktif + total cocok + "
@@ -5840,22 +5851,22 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleEvent(description = "SATU-SATUNYA error Tools_Webview. component = "
-      + "nama operasi (bandingkan blok OpWebview). id number terkait (0 umum).")
+      + "nama operasi (bandingkan blok OpWebView). id number terkait (0 umum).")
   public void ErrorOccurred(String component, int id, String message) {
     Shared.fire(this, "ErrorOccurred", component,
         Integer.valueOf(id), message);
   }
 
   @SimpleFunction(description = "Fallback polling error terakhir (kosong bila "
-      + "belum ada). Isi operation dengan OpWebview.")
+      + "belum ada). Isi operation dengan OpWebView.")
   public String LastError(String operation) {
     return Shared.lastError(operation);
   }
 
-  @SimpleProperty(description = "Nama operasi Webview (untuk if di "
+  @SimpleProperty(description = "Nama operasi WebView (untuk if di "
       + "ErrorOccurred).", category = PropertyCategory.BEHAVIOR)
-  public String OpWebview() {
-    return "Webview";
+  public String OpWebView() {
+    return "WebView";
   }
 
   public void onDestroy() {

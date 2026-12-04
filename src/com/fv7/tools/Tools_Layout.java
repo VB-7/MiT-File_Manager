@@ -29,7 +29,7 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 24,
+    version = 25,
     description = "Tools_Layout: bikin layout dinamis ber-id (Vertical, "
         + "Horizontal, VerticalScroll, HorizontalScroll) di dalam layout yang "
         + "sudah ada atau buatan Tools_Core/Tools_Layout. Id dikelola "
@@ -314,7 +314,8 @@ public class Tools_Layout extends AndroidNonvisibleComponent
     return Ids.idsOf(Ids.LAYOUT);
   }
 
-  @SimpleFunction(description = "Id layout yang aktif (URUT PEMBUATAN).")
+  @SimpleFunction(description = "Id layout yang terdaftar (URUT PEMBUATAN). "
+      + "Kecuali yang sudah di-Remove.")
   public List<Integer> GetActiveLayoutIds() {
     return Ids.activeIdsOf(Ids.LAYOUT);
   }

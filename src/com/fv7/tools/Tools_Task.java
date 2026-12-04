@@ -35,7 +35,7 @@ import java.util.Map;
 import java.util.Set;
 
 @DesignerComponent(
-    version = 27,
+    version = 29,
     description = "Tools_Task: penjadwal full-stack ber-id. Tugas dalam-aplikasi "
         + "(sekali/berulang/terjadwal) + alarm sistem via AlarmManager (buka "
         + "aplikasi saat bunyi) + notifikasi ongoing + wake-lock + variabel/extra "
@@ -46,8 +46,8 @@ import java.util.Set;
         + "(GetTaskStatus/Result/Progress, GetAlarmInfo, CheckStartupAlarm). "
         + "List id URUT PEMBUATAN. WAJIB di Screen.Initialize: CheckStartupAlarm "
         + "lalu RestoreAlarms (alarm TIDAK hidup sendiri habis reboot). DENAH "
-        + "BERHENTI: jeda sementara -> SetPauseTask; batalkan jadwal tapi alarm "
-        + "tetap -> CancelTask; cabut alarm tapi jadwal tetap -> SetCancelAlarm; "
+        + "BERHENTI: jeda sementara -> PauseTask; batalkan jadwal tapi alarm "
+        + "tetap -> CancelTask; cabut alarm tapi jadwal tetap -> CancelAlarm; "
         + "buang selamanya -> RemoveTaskId. Konvensi awalan: Is = boolean (colok ke "
         + "if), Call = async + hasil lewat event, Set = tanpa feedback sukses "
         + "(gagal via ErrorOccurred), Get = nilai balik sinkron.",
@@ -710,7 +710,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "SET: Jeda tugas ber-id (berlaku untuk once/repeating "
-      + "yang belum selesai). Lanjut via SetResumeTask. Bukan jeda/jalan = ErrorOccurred. "
+      + "yang belum selesai). Lanjut via ResumeTask. Bukan jeda/jalan = ErrorOccurred. "
       + "Sukses diam.")
   public void PauseTask(int id) {
     synchronized (lock) {
@@ -735,7 +735,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
     updateActive(id);
   }
 
-  @SimpleFunction(description = "SET: Lanjutkan tugas yang dijeda (SetPauseTask). "
+  @SimpleFunction(description = "SET: Lanjutkan tugas yang dijeda (PauseTask). "
       + "Bukan jeda = ErrorOccurred. Sukses diam.")
   public void ResumeTask(int id) {
     Task t;
@@ -882,7 +882,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "True bila tugas ber-id sedang dijeda (SetPauseTask, "
+  @SimpleFunction(description = "True bila tugas ber-id sedang dijeda (PauseTask, "
       + "belum resume/batal). False = jalan/selesai/batal/tidak ada (ragu? cek "
       + "GetTaskStatus).")
   public boolean IsTaskPaused(int id) {
@@ -939,7 +939,8 @@ public class Tools_Task extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "Waktu sekarang epoch mili-detik (untuk ScheduleAt/ScheduleAlarm).")
+  @SimpleFunction(description = "Waktu sekarang epoch mili-detik (untuk ScheduleAt/ScheduleAlarm). "
+      + "Sama isi dengan GetSystemTime di Tools_Base.")
   public long NowMillis() {
     return System.currentTimeMillis();
   }
@@ -1088,7 +1089,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "Hapus SEMUA extra tugas ber-id.")
-  public void ClearTaskExtras(int id) {
+  public void SetClearTaskExtras(int id) {
     synchronized (lock) {
       Task t = tasks.get(Integer.valueOf(id));
       if (t != null) {
@@ -1341,7 +1342,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
   @SimpleFunction(description = "CALL: alarm HARIAN jam dinding tanpa mikir epoch: "
       + "id + jam 0-23 + menit 0-59 + payload. Bunyi tiap hari jam itu (interval "
       + "24 jam, mulai kejadian terdekat: lewat jam hari ini = besok). Salah "
-      + "jam/menit = ErrorOccurred. Batal via SetCancelAlarm.")
+      + "jam/menit = ErrorOccurred. Batal via CancelAlarm.")
   public void ScheduleDailyAt(int id, int hour, int minute, String payload) {
     if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
       Shared.err(this, "Alarm", id, "jam 0-23, menit 0-59");
@@ -1360,7 +1361,8 @@ public class Tools_Task extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "SET: Cabut alarm sistem ber-id (tugas dalam-aplikasi "
-      + "dengan id sama tidak ikut; pakai CancelTask bila perlu).")
+      + "dengan id sama tidak ikut; pakai CancelTask bila perlu). Diam (beda "
+      + "dengan CancelTask yang menembak TaskCancelled).")
   public void CancelAlarm(int id) {
     cancelStatic(context, id);
     unpersistAlarm(id);
@@ -1370,7 +1372,8 @@ public class Tools_Task extends AndroidNonvisibleComponent
     updateActive(id);
   }
 
-  @SimpleFunction(description = "SET: Cabut SEMUA alarm sistem Tools_Task.")
+  @SimpleFunction(description = "SET: Cabut SEMUA alarm sistem Tools_Task. "
+      + "Diam (beda dengan CancelAllTasks yang menembak TaskCancelled).")
   public void SetCancelAllAlarms() {
     ArrayList<Integer> all;
     synchronized (lock) {
@@ -1631,7 +1634,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "SET: Hapus notifikasi ongoing ber-id.")
-  public void HideOngoingNotification(int id) {
+  public void SetHideOngoingNotification(int id) {
     try {
       NotificationManager nm = (NotificationManager) context
           .getSystemService(Context.NOTIFICATION_SERVICE);

@@ -43,7 +43,7 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 30,
+    version = 32,
     description = "Tools_File: file/folder teks, salin/pindah/hapus/rename, direktori, izin "
         + "storage 1 pintu (SetStoragePermission + cek + GotPermission), "
         + "picker/opener, base64-ke-file, info ruang. Konvensi awalan: "
@@ -51,8 +51,8 @@ import java.util.Map;
         + "feedback, Get = nilai balik sinkron. Semua path otomatis di-root ke "
         + "/storage/emulated/0 (\"/Download/a.jpg\" jadi "
         + "\"/storage/emulated/0/Download/a.jpg\"; absolut apa adanya). Salin/pindah "
-        + "digabung dua blok CopyOrMovedFile (1 file, ToPath fleksibel folder/file) + "
-        + "CopyOrMovedBatchFiles (banyak file, ToFolder satu untuk semua) + dialog duplikat. "
+        + "digabung dua blok CopyOrMoveFile (1 file, ToPath fleksibel folder/file) + "
+        + "CopyOrMoveBatchFiles (banyak file, ToFolder satu untuk semua) + dialog duplikat. "
         + "Izin kamera/mic/lokasi = CADANGAN RESMI untuk blok foto/rekam/lokasi (hadir "
         + "mulai v21); hapus bila batal. Keluarga Open = panggil dunia luar: OpenFile + "
         + "OpenFilePicker berperilaku Call (hasil lewat event), OpenAllFilesAccessSettings "
@@ -274,8 +274,8 @@ public class Tools_File extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "True bila salinan/pindahan CopyOrMovedFile / "
-      + "CopyOrMovedBatchFiles yang masih berjalan. Khusus operasi itu (slot copyormove).")
+  @SimpleFunction(description = "True bila salinan/pindahan CopyOrMoveFile / "
+      + "CopyOrMoveBatchFiles yang masih berjalan. Khusus operasi itu (slot copyormove).")
   public boolean IsCopyOrMoveBusy() {
     return Shared.slotBusy("copyormove");
   }
@@ -1285,8 +1285,8 @@ public class Tools_File extends AndroidNonvisibleComponent
       + "lengkap = rename. IsMoved=true pindah (sumber dihapus bila sukses), false salin. "
       + "AskIfDuplicate=true tampilkan dialog bila tujuan sudah ada (Yes=timpa, No=rename "
       + "otomatis nama_N.ext, Cancel=hentikan, English); false = otomatis rename tanpa dialog. "
-      + "Satu job per saat. Hasil lewat CopyOrMovedFileStarted/ProgressChanged/Finished.")
-  public void CopyOrMovedFile(final String fromPath, final String toPath,
+      + "Satu job per saat. Hasil lewat CopyOrMoveFileStarted/ProgressChanged/Finished.")
+  public void CopyOrMoveFile(final String fromPath, final String toPath,
       final boolean isMoved, final boolean askIfDuplicate) {
     if (!Shared.claimSlot("copyormove")) {
       final String msg = "masih ada salinan/pindahan berjalan";
@@ -1295,7 +1295,7 @@ public class Tools_File extends AndroidNonvisibleComponent
       final String fT = Shared.clean(toPath);
       fireOnUi(new Runnable() {
         public void run() {
-          CopyOrMovedFileFinished(false, Shared.fileNameOf(fF), fF, fT, msg);
+          CopyOrMoveFileFinished(false, Shared.fileNameOf(fF), fF, fT, msg);
         }
       });
       return;
@@ -1308,7 +1308,7 @@ public class Tools_File extends AndroidNonvisibleComponent
       final String fT = Shared.clean(toPath);
       fireOnUi(new Runnable() {
         public void run() {
-          CopyOrMovedFileFinished(false, Shared.fileNameOf(fF), fF, fT, msg);
+          CopyOrMoveFileFinished(false, Shared.fileNameOf(fF), fF, fT, msg);
         }
       });
       return;
@@ -1325,7 +1325,7 @@ public class Tools_File extends AndroidNonvisibleComponent
             final String pT = Shared.clean(toPath);
             fireOnUi(new Runnable() {
               public void run() {
-                CopyOrMovedFileFinished(false, Shared.fileNameOf(pF), pF, pT, permMsg);
+                CopyOrMoveFileFinished(false, Shared.fileNameOf(pF), pF, pT, permMsg);
               }
             });
             return;
@@ -1344,8 +1344,8 @@ public class Tools_File extends AndroidNonvisibleComponent
       + "bukan list). IsMoved=true pindah, false salin. AskIfDuplicate=true tampilkan dialog "
       + "bila tujuan sudah ada (Yes=timpa, No=rename otomatis, Cancel=hentikan, + centang "
       + "'Apply to all files' untuk sisa antrian, English); false = otomatis rename tanpa "
-      + "dialog. Hasil per file lewat CopyOrMovedBatchFilesStarted/ProgressChanged/Finished.")
-  public void CopyOrMovedBatchFiles(final Object fromPaths, final String toFolder,
+      + "dialog. Hasil per file lewat CopyOrMoveBatchFilesStarted/ProgressChanged/Finished.")
+  public void CopyOrMoveBatchFiles(final Object fromPaths, final String toFolder,
       final boolean isMoved, final boolean askIfDuplicate) {
     if (!Shared.claimSlot("copyormove")) {
       final String msg = "masih ada salinan/pindahan berjalan";
@@ -1457,7 +1457,7 @@ public class Tools_File extends AndroidNonvisibleComponent
     final boolean sMove = isMoved;
     fireOnUi(new Runnable() {
       public void run() {
-        CopyOrMovedFileStarted(sFrom, sTo, sName, sMove);
+        CopyOrMoveFileStarted(sFrom, sTo, sName, sMove);
       }
     });
     final String fName = sName;
@@ -1466,7 +1466,7 @@ public class Tools_File extends AndroidNonvisibleComponent
         final int p = pct;
         fireOnUi(new Runnable() {
           public void run() {
-            CopyOrMovedFileProgressChanged(p, fName);
+            CopyOrMoveFileProgressChanged(p, fName);
           }
         });
       }
@@ -1552,7 +1552,7 @@ public class Tools_File extends AndroidNonvisibleComponent
           final int cIdx = idx;
           fireOnUi(new Runnable() {
             public void run() {
-              CopyOrMovedBatchFilesFinished(false, cName, cFrom, cTo, cIdx, "Cancelled");
+              CopyOrMoveBatchFilesFinished(false, cName, cFrom, cTo, cIdx, "Cancelled");
             }
           });
           return;
@@ -1571,7 +1571,7 @@ public class Tools_File extends AndroidNonvisibleComponent
         final int cIdx2 = idx;
         fireOnUi(new Runnable() {
           public void run() {
-            CopyOrMovedBatchFilesFinished(false, cName2, fP, cTo2, cIdx2, "tujuan adalah folder");
+            CopyOrMoveBatchFilesFinished(false, cName2, fP, cTo2, cIdx2, "tujuan adalah folder");
           }
         });
         continue;
@@ -1582,7 +1582,7 @@ public class Tools_File extends AndroidNonvisibleComponent
         final int cIdx3 = idx;
         fireOnUi(new Runnable() {
           public void run() {
-            CopyOrMovedBatchFilesFinished(false, cName3, fP, cTo3, cIdx3, "file sumber tidak ada");
+            CopyOrMoveBatchFilesFinished(false, cName3, fP, cTo3, cIdx3, "file sumber tidak ada");
           }
         });
         continue;
@@ -1593,7 +1593,7 @@ public class Tools_File extends AndroidNonvisibleComponent
       final int sIdx = idx;
       fireOnUi(new Runnable() {
         public void run() {
-          CopyOrMovedBatchFilesStarted(fFrom, fTo, sIdx, fTotal, fNames);
+          CopyOrMoveBatchFilesStarted(fFrom, fTo, sIdx, fTotal, fNames);
         }
       });
       final File fDst = dst;
@@ -1602,7 +1602,7 @@ public class Tools_File extends AndroidNonvisibleComponent
           final int p = pct;
           fireOnUi(new Runnable() {
             public void run() {
-              CopyOrMovedBatchFilesProgressChanged(p, sName, sIdx);
+              CopyOrMoveBatchFilesProgressChanged(p, sName, sIdx);
             }
           });
         }
@@ -1611,7 +1611,7 @@ public class Tools_File extends AndroidNonvisibleComponent
         final String cTo4 = sTo;
         fireOnUi(new Runnable() {
           public void run() {
-            CopyOrMovedBatchFilesFinished(false, sName, sFrom, cTo4, sIdx, "Cancelled");
+            CopyOrMoveBatchFilesFinished(false, sName, sFrom, cTo4, sIdx, "Cancelled");
           }
         });
         return;
@@ -1621,14 +1621,14 @@ public class Tools_File extends AndroidNonvisibleComponent
         final String eMsg = err;
         fireOnUi(new Runnable() {
           public void run() {
-            CopyOrMovedBatchFilesFinished(false, sName, sFrom, sTo, sIdx, eMsg);
+            CopyOrMoveBatchFilesFinished(false, sName, sFrom, sTo, sIdx, eMsg);
           }
         });
         continue;
       }
       fireOnUi(new Runnable() {
         public void run() {
-          CopyOrMovedBatchFilesFinished(true, sName, sFrom, sTo, sIdx, "");
+          CopyOrMoveBatchFilesFinished(true, sName, sFrom, sTo, sIdx, "");
         }
       });
     }
@@ -2023,7 +2023,7 @@ public class Tools_File extends AndroidNonvisibleComponent
     final String m = msg == null ? "" : msg;
     fireOnUi(new Runnable() {
       public void run() {
-        CopyOrMovedFileFinished(s, fn, fp, tp, m);
+        CopyOrMoveFileFinished(s, fn, fp, tp, m);
       }
     });
   }
@@ -2525,7 +2525,7 @@ public class Tools_File extends AndroidNonvisibleComponent
       + "inputnya sendiri bila ada). 0 = tidak ada. Ini HITUNGAN Many — "
       + "untuk cek nama persis pakai IsDuplicateFileOrDirectory. Hanya 1 "
       + "level folder, tanpa subfolder.")
-  public int GetManyDuplicateFileOrDirectory(String fileOrDirectory) {
+  public int GetDuplicateFileCount(String fileOrDirectory) {
     try {
       return collectDuplicates(fileOrDirectory).size();
     } catch (Exception e) {
@@ -2636,7 +2636,7 @@ public class Tools_File extends AndroidNonvisibleComponent
       + "Bandingkan dengan blok TypeImage/dll. Olah string saja. Nama bisa dibohongi "
       + "(jpg padahal zip) — bila akurasi penting pakai DetectArchiveType "
       + "Tools_Compress.")
-  public String FileTypeOf(String pathOrName) {
+  public String GetFileType(String pathOrName) {
     return Shared.fileCategory(pathOrName);
   }
 
@@ -2647,7 +2647,7 @@ public class Tools_File extends AndroidNonvisibleComponent
       + "diterima) atau salah satu blok TypeImage/dll. recursive = sertakan isi "
       + "subfolder. path seperti IsFileOrDirectoryExists. Pilih: nama bisa dibohongi "
       + "(jpg padahal zip) — bila akurasi penting pakai DetectArchiveType "
-      + "Tools_Compress (baca isi); bila kecepatan penting pakai FileTypeOf "
+      + "Tools_Compress (baca isi); bila kecepatan penting pakai GetFileType "
       + "(baca nama).")
   public List<String> GetFilesByType(String folder,
       @Options(FileCategory.class) String type, boolean recursive) {
@@ -3294,49 +3294,49 @@ public class Tools_File extends AndroidNonvisibleComponent
 
   @SimpleEvent(description = "1 file akan mulai disalin/dipindah: path sumber + path "
       + "tujuan final + nama file + isMoved.")
-  public void CopyOrMovedFileStarted(String fromPath, String toPath,
+  public void CopyOrMoveFileStarted(String fromPath, String toPath,
       String fileName, boolean isMoved) {
-    Shared.fire(this, "CopyOrMovedFileStarted", fromPath, toPath, fileName,
+    Shared.fire(this, "CopyOrMoveFileStarted", fromPath, toPath, fileName,
         Boolean.valueOf(isMoved));
   }
 
   @SimpleEvent(description = "Progres 1 file: persen 0-100 (live tiap ada perubahan) + "
       + "nama file.")
-  public void CopyOrMovedFileProgressChanged(int progress, String fileName) {
-    Shared.fire(this, "CopyOrMovedFileProgressChanged",
+  public void CopyOrMoveFileProgressChanged(int progress, String fileName) {
+    Shared.fire(this, "CopyOrMoveFileProgressChanged",
         Integer.valueOf(progress), fileName);
   }
 
   @SimpleEvent(description = "1 file selesai: success + nama file + path sumber + path "
       + "tujuan final + pesan (alasan bila gagal / Cancelled).")
-  public void CopyOrMovedFileFinished(boolean success, String fileName,
+  public void CopyOrMoveFileFinished(boolean success, String fileName,
       String fromPath, String toPath, String message) {
-    Shared.fire(this, "CopyOrMovedFileFinished",
+    Shared.fire(this, "CopyOrMoveFileFinished",
         Boolean.valueOf(success), fileName, fromPath, toPath, message);
   }
 
   @SimpleEvent(description = "1 file dalam antrian akan mulai: SEMUA list sumber + SEMUA "
       + "list tujuan rencana + index mulai-1 + total + SEMUA nama file.")
-  public void CopyOrMovedBatchFilesStarted(YailList fromListPath, YailList toListPath,
+  public void CopyOrMoveBatchFilesStarted(YailList fromListPath, YailList toListPath,
       int index, int count, YailList filenames) {
-    Shared.fire(this, "CopyOrMovedBatchFilesStarted", fromListPath, toListPath,
+    Shared.fire(this, "CopyOrMoveBatchFilesStarted", fromListPath, toListPath,
         Integer.valueOf(index), Integer.valueOf(count), filenames);
   }
 
   @SimpleEvent(description = "Progres 1 file dalam antrian: persen 0-100 (live tiap ada "
       + "perubahan) + nama file + index.")
-  public void CopyOrMovedBatchFilesProgressChanged(int progress, String fileName,
+  public void CopyOrMoveBatchFilesProgressChanged(int progress, String fileName,
       int index) {
-    Shared.fire(this, "CopyOrMovedBatchFilesProgressChanged",
+    Shared.fire(this, "CopyOrMoveBatchFilesProgressChanged",
         Integer.valueOf(progress), fileName, Integer.valueOf(index));
   }
 
   @SimpleEvent(description = "1 file dalam antrian selesai: success + nama file + path "
       + "sumber + path tujuan final + index + pesan (alasan bila gagal / Cancelled). "
       + "Antrian selalu index 1..count; selesai semua = Finished dengan index == count.")
-  public void CopyOrMovedBatchFilesFinished(boolean success, String fileName,
+  public void CopyOrMoveBatchFilesFinished(boolean success, String fileName,
       String fromPath, String toPath, int index, String message) {
-    Shared.fire(this, "CopyOrMovedBatchFilesFinished",
+    Shared.fire(this, "CopyOrMoveBatchFilesFinished",
         Boolean.valueOf(success), fileName, fromPath, toPath,
         Integer.valueOf(index), message);
   }

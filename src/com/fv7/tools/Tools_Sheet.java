@@ -40,10 +40,10 @@ import java.util.Map;
 import java.util.Set;
 
 @DesignerComponent(
-    version = 27,
+    version = 29,
     description = "Tools_Sheet: bottom-sheet dialog ber-id (pakai Arrangement "
         + "sebagai konten), toast, dan notifikasi bar status Android. Sheet: "
-        + "RegisterSheet (+SetSheetStyle) / ShowSimpleSheet -> ShowSheet / "
+        + "RegisterSheet (+SetSheetStyle) / CreateSimpleSheet -> ShowSheet / "
         + "DismissSheet + event SheetHidden, animasi geser otomatis. Notifikasi: "
         + "channel otomatis, butuh izin POST_NOTIFICATIONS di Android 13+ (HANYA "
         + "notifikasi; toast/sheet TIDAK butuh izin ini; pakai "
@@ -219,7 +219,7 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
       + "dalam 1 blok (tanpa Register dulu): gaya baku bawah + full-width + "
       + "dim 50 + geser-bawah, id dibuat otomatis. Kembali: id sheet (tampil via "
       + "event SheetShown; tutup via DismissSheet; -1 bila gagal).")
-  public int ShowSimpleSheet(final AndroidViewComponent content) {
+  public int CreateSimpleSheet(final AndroidViewComponent content) {
     int id = Ids.createFor(Ids.SHEET);
     if (id < 1) {
       Shared.err(this, "Sheet", 0, "gagal buat id");
@@ -237,7 +237,7 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
     return id;
   }
 
-  /** Daftarkan sheet dengan gaya eksplisit (dipakai RegisterSheet/ShowSimpleSheet). */
+  /** Daftarkan sheet dengan gaya eksplisit (dipakai RegisterSheet/CreateSimpleSheet). */
   private void doRegister(final int id, final AndroidViewComponent content,
       final int gravity, final int widthPx, final int heightPx,
       final int dimPercent, final String animationType,
@@ -882,7 +882,7 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "SET: Hapus notifikasi ber-id.")
-  public void CancelNotification(int id) {
+  public void SetCancelNotification(int id) {
     try {
       NotificationManager nm = (NotificationManager) context
           .getSystemService(Context.NOTIFICATION_SERVICE);
@@ -962,7 +962,8 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "Tinggi jendela sheet ber-id (pixel; -2 = isi penuh, "
-      + "-1 = otomatis/belum tampil). -1 juga bila sheet tidak ada. Isinya = "
+      + "-1 = otomatis/belum tampil). -1 juga bila sheet tidak ada (ragu? cek "
+      + "IsSheetIdActive dulu). Isinya = "
       + "Arrangement yang kamu daftarkan (pegang referensinya di variabel; "
       + "tidak ada blok pengambil karena komponen MIT tidak bisa dibungkus "
       + "jadi nilai). Pasangan SetSheetStyle.")
@@ -985,9 +986,9 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "Semua id sheet yang terdaftar (URUT PEMBUATAN, "
-      + "index 1 = pertama dibuat). Termasuk yang sedang tidak tampil; beda "
-      + "dengan GetActiveSheetIds.")
+  @SimpleFunction(description = "Semua id sheet yang pernah dibuat (URUT PEMBUATAN, "
+      + "index 1 = pertama dibuat). Termasuk yang tidak aktif dan yang sedang "
+      + "tidak tampil; beda dengan GetActiveSheetIds yang HANYA aktif.")
   public List<Integer> GetSheetIds() {
     return Ids.idsOf(Ids.SHEET);
   }
@@ -1110,7 +1111,7 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
     Shared.fire(this, "SheetHidden", Integer.valueOf(id));
   }
 
-  @SimpleEvent(description = "Sheet ber-id tampil (hasil ShowSheet/ShowSimpleSheet): id.")
+  @SimpleEvent(description = "Sheet ber-id tampil (hasil ShowSheet/CreateSimpleSheet): id.")
   public void SheetShown(int id) {
     Shared.fire(this, "SheetShown", Integer.valueOf(id));
   }

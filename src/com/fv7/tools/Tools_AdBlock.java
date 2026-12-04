@@ -42,7 +42,7 @@ import java.util.List;
 import java.util.Set;
 
 @DesignerComponent(
-    version = 13,
+    version = 15,
     description = "(Digabung ke Tools_Webview: proyek baru cukup pakai Tools_Webview. Komponen ini dipertahankan agar proyek lama tetap jalan.) Tools_AdBlock: mesin AdBlock AUTO ala 1DM — banyak list beda "
         + "tipe dipakai SEKALIGUS dalam satu mesin gabungan (bukan per-id). "
         + "Sumber bawaan 26 URL (EasyList, uAssets, AdGuard, Fanboy, ABPindo, "
@@ -2273,7 +2273,7 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
     }
   }
 
-  /** Buang SEMUA hasil + cache (ala Sunny ClearAdBlockerData). */
+  /** Buang SEMUA hasil + cache. */
   public static void clearAllData() {
     try {
       synchronized (lock) {
@@ -2643,7 +2643,7 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
     return enabled;
   }
 
-  @SimpleFunction(description = "CALL: download + gabung SEMUA sumber (27 bawaan "
+  @SimpleFunction(description = "CALL: download + gabung SEMUA sumber (26 bawaan "
       + "atau custom via SetAdBlockSources) + pisah ke 4 ember. Hasil lewat "
       + "AdBlockUpdated(success, totalHost, totalRule, totalWhite, "
       + "totalCosmetic, message). Progres lewat AdBlockProgressChanged "
@@ -2730,7 +2730,7 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
   }
 
   @SimpleFunction(description = "SET: buang 1 URL dari daftar custom. "
-      + "Aturan yang sudah masuk ember tetap sampai ClearAdBlockerData. "
+      + "Aturan yang sudah masuk ember tetap sampai SetClearAdBlock. "
       + "Tanpa feedback.")
   public void RemoveAdBlockSource(String url) {
     try {
@@ -3333,7 +3333,7 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
 
   @SimpleFunction(description = "SET: buang SEMUA koleksi manual (+ efeknya "
       + "di ember). Langganan + cache tetap. Tanpa feedback.")
-  public void ClearManualRules() {
+  public void SetClearManualRules() {
     try {
       clearManualAll();
     } catch (Exception e) {
