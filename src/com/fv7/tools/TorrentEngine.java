@@ -1123,7 +1123,7 @@ final class TorrentEngine {
       }
       long now = System.currentTimeMillis();
       int pct = t.totalLength > 0
-          ? (int) (done * 100L / t.totalLength) : 0;
+          ? (int) Math.min(100L, done * 100L / t.totalLength) : 0;
       synchronized (progLock) {
         if (pct == lastPct && now - lastFire < 400 && pct != 100) {
           return;

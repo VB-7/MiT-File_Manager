@@ -171,6 +171,8 @@
       <arg value="${ExternalComponent.dir}/${extensionType}/classes.jar"/>
       <arg value="--lib"/>
       <arg value="lib/appinventor/android.jar"/>
+      <arg value="--min-api"/>
+      <arg value="21"/>
       <arg value="${ExternalComponent-class.dir}/${extensionType}.jar"/>
     </java>
     <echo>Dexing (D8) extension: ${extensionType}</echo>

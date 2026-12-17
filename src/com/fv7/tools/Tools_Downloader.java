@@ -406,7 +406,7 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
           }
           out.write(buf, 0, n);
           done = done + n;
-          int pct = total > 0 ? (int) (done * 100L / total) : 0;
+          int pct = percentOf(done, total);
           long now = System.currentTimeMillis();
           if (pct != lastPct && (now - lastFire >= PROGRESS_MIN_MS || pct == 100)) {
             lastPct = pct;
@@ -848,7 +848,7 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
             }
             out.write(buf, 0, n);
             done = done + n;
-            int pct = total > 0 ? (int) (done * 100L / total) : 0;
+            int pct = percentOf(done, total);
             long now = System.currentTimeMillis();
             if (pct != lastPct && (now - lastFire >= PROGRESS_MIN_MS || pct == 100)) {
               lastPct = pct;
@@ -964,7 +964,7 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
         updateNotifFor(fId);
       }
       public void onProgress(long done, long total) {
-        int pct = total > 0 ? (int) (done * 100L / total) : 0;
+        int pct = percentOf(done, total);
         long now = System.currentTimeMillis();
         synchronized (lock) {
           Integer last = torrentPct.get(Integer.valueOf(fId));
@@ -1078,6 +1078,14 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
         }
       }
     }
+  }
+
+  private static int percentOf(long done, long total) {
+    if (total <= 0 || done <= 0) {
+      return 0;
+    }
+    long p = (done * 100L) / total;
+    return p > 100L ? 100 : (int) p;
   }
 
   private void finishDownload(final DlOp op, boolean success, final String path,
@@ -1825,6 +1833,11 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
   @SimpleEvent(description = "Progres unduhan berubah: persen 0-100 + byte.")
   public void DownloadProgressChanged(int id, int percent, long receivedBytes,
       long totalBytes) {
+    if (percent < 0) {
+      percent = 0;
+    } else if (percent > 100) {
+      percent = 100;
+    }
     Shared.fire(this, "DownloadProgressChanged",
         Integer.valueOf(id), Integer.valueOf(percent), Long.valueOf(receivedBytes),
         Long.valueOf(totalBytes));

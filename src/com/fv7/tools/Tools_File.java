@@ -1941,7 +1941,7 @@ public class Tools_File extends AndroidNonvisibleComponent
           }
           out.write(buf, 0, n);
           done = done + n;
-          int pct = total > 0 ? (int) (done * 100L / total) : 0;
+          int pct = total > 0 ? (int) Math.min(100L, done * 100L / total) : 0;
           long now = System.currentTimeMillis();
           if (pct != lastPct && now - lastFire >= PROGRESS_MIN_MS) {
             lastPct = pct;

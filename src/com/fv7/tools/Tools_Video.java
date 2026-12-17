@@ -127,7 +127,7 @@ public class Tools_Video extends AndroidNonvisibleComponent
             if (vv != null && ready && vv.isPlaying()) {
               int pos = vv.getCurrentPosition();
               int dur = vv.getDuration();
-              int pct = dur > 0 ? ((int) (pos * 100L / dur)) : 0;
+              int pct = dur > 0 ? (int) Math.min(100L, pos * 100L / dur) : 0;
               VideoProgressChanged(vid, pos, dur, pct);
             }
           } catch (Exception e) {
@@ -1328,7 +1328,7 @@ public class Tools_Video extends AndroidNonvisibleComponent
               out.write(buf, 0, n);
               doneL = doneL + n;
               if (total > 0) {
-                packProgress = (int) (doneL * 100L / total);
+                packProgress = (int) Math.min(100L, doneL * 100L / total);
                 VideoPackProgress(packProgress, (int) doneL, total);
               }
             }

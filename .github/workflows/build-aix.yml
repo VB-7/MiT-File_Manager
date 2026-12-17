@@ -13,7 +13,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "8"
+          java-version: "11"
       - name: Install ant
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ant
       - name: Guard V2 build (D8) - Fase A

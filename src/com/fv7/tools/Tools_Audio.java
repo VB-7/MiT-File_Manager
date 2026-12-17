@@ -115,7 +115,7 @@ public class Tools_Audio extends AndroidNonvisibleComponent
             if (mp != null && ready && mp.isPlaying()) {
               int pos = mp.getCurrentPosition();
               int dur = mp.getDuration();
-              int pct = dur > 0 ? ((int) (pos * 100L / dur)) : 0;
+              int pct = dur > 0 ? (int) Math.min(100L, pos * 100L / dur) : 0;
               AudioProgressChanged(aid, pos, dur, pct);
               updateAudioNotificationProgress(aid, pct);
             }
@@ -1134,7 +1134,7 @@ public class Tools_Audio extends AndroidNonvisibleComponent
           while ((n = in.read(buf)) > 0) {
             out.write(buf, 0, n);
             done = done + n;
-            int pct = total > 0 ? (int) (done * 100 / total) : 0;
+            int pct = total > 0 ? (int) Math.min(100L, done * 100L / total) : 0;
             if (pct != lastPct) {
               lastPct = pct;
               packProgress = pct;
@@ -1291,6 +1291,11 @@ public class Tools_Audio extends AndroidNonvisibleComponent
   @SimpleEvent(description = "Progres unduhan pack native audio: percent, "
       + "bytesDone, bytesTotal. Pasang progress bar ke percent.")
   public void AudioPackProgress(int percent, int bytesDone, int bytesTotal) {
+    if (percent < 0) {
+      percent = 0;
+    } else if (percent > 100) {
+      percent = 100;
+    }
     Shared.fire(this, "AudioPackProgress", Integer.valueOf(percent),
         Integer.valueOf(bytesDone), Integer.valueOf(bytesTotal));
   }
