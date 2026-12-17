@@ -118,8 +118,10 @@ public class Tools_Video extends AndroidNonvisibleComponent
   private static int vlcEvStopped = -991;
   private static int vlcEvEnd = -991;
   private static int vlcEvError = -991;
-  private static final String VIDEO_SHA1_ARM64 = "";
-  private static final String VIDEO_SHA1_ARMEABI = "";
+  private static final String VIDEO_SHA1_ARM64 =
+      "a1e4b6fc822f88b414ce3e465bbb9553629bbb6a";
+  private static final String VIDEO_SHA1_ARMEABI =
+      "df9527fadb4af0add672ab4e47a1043b7871a1e0";
   private static final String[] VIDEO_LOAD_FIRST = {"libc++_shared", "libvlc"};
   private static final String[] VIDEO_LOAD_LAST = {"libvlcjni"};
   private static final java.util.Set<String> EXOTIC_EXT =

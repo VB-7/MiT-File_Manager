@@ -91,8 +91,10 @@ public class Tools_Audio extends AndroidNonvisibleComponent
   private static volatile String packError = "";
   private static final java.util.Set<Integer> transcodingIds =
       new java.util.HashSet<Integer>();
-  private static final String AUDIO_SHA1_ARM64 = "";
-  private static final String AUDIO_SHA1_ARMEABI = "";
+  private static final String AUDIO_SHA1_ARM64 =
+      "63ba796b1dec5e911edeb31daaad4f6ef4b739be";
+  private static final String AUDIO_SHA1_ARMEABI =
+      "f8d4cbf14392a33374e665748cd64e942c22b6e6";
   private static final String[] AUDIO_LOAD_FIRST = {"libc++_shared"};
   private static final String[] AUDIO_LOAD_LAST =
       {"libffmpegkit", "libffmpegkit_abidetect"};
