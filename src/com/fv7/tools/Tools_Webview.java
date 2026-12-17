@@ -2370,13 +2370,13 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   private void applyCookiesBlocked(WebView w, boolean blocked) {
     try {
-      w.getSettings().setAcceptCookie(!blocked);
+      CookieManager.getInstance().setAcceptCookie(!blocked);
     } catch (Exception e) {
       // abaikan
     }
     try {
       if (android.os.Build.VERSION.SDK_INT >= 21) {
-        w.getSettings().setAcceptThirdPartyCookies(w, !blocked);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, !blocked);
       }
     } catch (Exception e) {
       // abaikan

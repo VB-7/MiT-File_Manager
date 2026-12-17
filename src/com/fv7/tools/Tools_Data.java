@@ -172,7 +172,7 @@ public class Tools_Data extends AndroidNonvisibleComponent {
             File path = context.getDatabasePath(dbName);
             db = SQLiteDatabase.openDatabase(path.getPath(), null,
                 SQLiteDatabase.OPEN_READWRITE
-                    | SQLiteDatabase.CREATE, null);
+                    | SQLiteDatabase.CREATE_IF_NECESSARY, null);
             if (db != null && db.getVersion() == 0) {
               try {
                 db.setVersion(1);
@@ -339,7 +339,7 @@ public class Tools_Data extends AndroidNonvisibleComponent {
           }
           try {
             if (dbName.length() > 0) {
-              SQLiteDatabase.deleteDatabase(context, dbName);
+              context.deleteDatabase(dbName);
             }
           } catch (Exception e) {
             // abaikan

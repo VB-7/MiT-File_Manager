@@ -287,6 +287,18 @@ public class Tools_Compress extends AndroidNonvisibleComponent {
     return true;
   }
 
+  private boolean copyStream(InputStream in, SevenZOutputFile out) throws IOException {
+    byte[] buf = new byte[32768];
+    int r;
+    while ((r = in.read(buf)) != -1) {
+      if (cancelFlag) {
+        return false;
+      }
+      out.write(buf, 0, r);
+    }
+    return true;
+  }
+
   private boolean isTarHeader(byte[] h, int n) {
     if (n < 512) {
       return false;

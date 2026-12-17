@@ -1295,20 +1295,20 @@ public class Tools_Pdf extends AndroidNonvisibleComponent
             pg = h.renderer.openPage(page - 1);
             try {
               int w = (int) Math.round(wPt * scale / 100.0);
-              int h = (int) Math.round(hPt * scale / 100.0);
+              int hh = (int) Math.round(hPt * scale / 100.0);
               if (w < 1) {
                 w = 1;
               }
-              if (h < 1) {
-                h = 1;
+              if (hh < 1) {
+                hh = 1;
               }
-              int big = w > h ? w : h;
+              int big = w > hh ? w : hh;
               if (big > 4096) {
                 double k = 4096.0 / big;
                 w = Math.max(1, (int) Math.round(w * k));
-                h = Math.max(1, (int) Math.round(h * k));
+                hh = Math.max(1, (int) Math.round(hh * k));
               }
-              bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+              bmp = Bitmap.createBitmap(w, hh, Bitmap.Config.ARGB_8888);
               Canvas cv = new Canvas(bmp);
               cv.drawColor(0xFFFFFFFF);
               pg.render(bmp, null, null,

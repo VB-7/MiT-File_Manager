@@ -255,7 +255,7 @@ public class Tools_Chart extends AndroidNonvisibleComponent {
       sepPaint.setStrokeWidth(Math.max(1f, dp(1)));
     }
 
-    private static float yFor(double v, double maxV, double range,
+    private float yFor(double v, double maxV, double range,
         float top, float plotH) {
       return (float) (top + (maxV - v) / range * plotH);
     }
