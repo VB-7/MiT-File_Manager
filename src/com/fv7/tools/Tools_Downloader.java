@@ -1102,10 +1102,12 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
     fi.fileName = name;
     fi.message = msg;
     fi.status = success ? "selesai" : ("Dibatalkan".equals(msg) ? "batal" : "gagal");
+    final boolean fSuccess = success;
+    final String fMsg = msg;
     try {
       form.runOnUiThread(new Runnable() {
         public void run() {
-          DownloadFinished(success, op.id, path, name, msg);
+          DownloadFinished(fSuccess, op.id, path, name, fMsg);
         }
       });
     } catch (Exception e) {
