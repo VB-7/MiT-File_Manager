@@ -23,7 +23,7 @@ public final class Ids {
   public static final String IMAGE = "Image";
   public static final String AUDIO = "Audio";
   public static final String VIDEO = "Video";
-  public static final String CORE = "Core";
+  public static final String DYNAMIC = "Dynamic";
   public static final String LAYOUT = "Layout";
   public static final String SHEET = "Sheet";
   public static final String SLIDER = "Slider";
@@ -46,7 +46,7 @@ public final class Ids {
     sets.put(IMAGE, new LinkedHashSet<Integer>());
     sets.put(AUDIO, new LinkedHashSet<Integer>());
     sets.put(VIDEO, new LinkedHashSet<Integer>());
-    sets.put(CORE, new LinkedHashSet<Integer>());
+    sets.put(DYNAMIC, new LinkedHashSet<Integer>());
     sets.put(LAYOUT, new LinkedHashSet<Integer>());
     sets.put(SHEET, new LinkedHashSet<Integer>());
     sets.put(SLIDER, new LinkedHashSet<Integer>());
@@ -59,7 +59,7 @@ public final class Ids {
     actives.put(IMAGE, new LinkedHashSet<Integer>());
     actives.put(AUDIO, new LinkedHashSet<Integer>());
     actives.put(VIDEO, new LinkedHashSet<Integer>());
-    actives.put(CORE, new LinkedHashSet<Integer>());
+    actives.put(DYNAMIC, new LinkedHashSet<Integer>());
     actives.put(LAYOUT, new LinkedHashSet<Integer>());
     actives.put(SHEET, new LinkedHashSet<Integer>());
     actives.put(SLIDER, new LinkedHashSet<Integer>());
@@ -71,7 +71,7 @@ public final class Ids {
     currents.put(IMAGE, Integer.valueOf(-1));
     currents.put(AUDIO, Integer.valueOf(-1));
     currents.put(VIDEO, Integer.valueOf(-1));
-    currents.put(CORE, Integer.valueOf(-1));
+    currents.put(DYNAMIC, Integer.valueOf(-1));
     currents.put(LAYOUT, Integer.valueOf(-1));
     currents.put(SHEET, Integer.valueOf(-1));
     currents.put(SLIDER, Integer.valueOf(-1));
@@ -91,7 +91,7 @@ public final class Ids {
   private static boolean badType(String type) {
     return !DOWNLOAD.equals(type) && !IMAGE.equals(type)
         && !AUDIO.equals(type) && !VIDEO.equals(type)
-        && !CORE.equals(type) && !LAYOUT.equals(type)
+        && !DYNAMIC.equals(type) && !LAYOUT.equals(type)
         && !SHEET.equals(type) && !SLIDER.equals(type)
         && !SCROLL.equals(type)
         && !TASK.equals(type) && !WEBVIEW.equals(type)
@@ -157,7 +157,7 @@ public final class Ids {
     sets.get(IMAGE).remove(k);
     sets.get(AUDIO).remove(k);
     sets.get(VIDEO).remove(k);
-    sets.get(CORE).remove(k);
+    sets.get(DYNAMIC).remove(k);
     sets.get(LAYOUT).remove(k);
     sets.get(SHEET).remove(k);
     sets.get(SLIDER).remove(k);
@@ -170,7 +170,7 @@ public final class Ids {
     actives.get(IMAGE).remove(k);
     actives.get(AUDIO).remove(k);
     actives.get(VIDEO).remove(k);
-    actives.get(CORE).remove(k);
+    actives.get(DYNAMIC).remove(k);
     actives.get(LAYOUT).remove(k);
     actives.get(SHEET).remove(k);
     actives.get(SLIDER).remove(k);
@@ -182,7 +182,7 @@ public final class Ids {
     fixCurrent(IMAGE);
     fixCurrent(AUDIO);
     fixCurrent(VIDEO);
-    fixCurrent(CORE);
+    fixCurrent(DYNAMIC);
     fixCurrent(LAYOUT);
     fixCurrent(SHEET);
     fixCurrent(SLIDER);
@@ -278,7 +278,7 @@ public final class Ids {
     actives.get(type).remove(k);
     if (!sets.get(DOWNLOAD).contains(k) && !sets.get(IMAGE).contains(k)
         && !sets.get(AUDIO).contains(k) && !sets.get(VIDEO).contains(k)
-        && !sets.get(CORE).contains(k) && !sets.get(LAYOUT).contains(k)
+        && !sets.get(DYNAMIC).contains(k) && !sets.get(LAYOUT).contains(k)
         && !sets.get(SHEET).contains(k) && !sets.get(SLIDER).contains(k)
         && !sets.get(SCROLL).contains(k)
         && !sets.get(TASK).contains(k) && !sets.get(WEBVIEW).contains(k)

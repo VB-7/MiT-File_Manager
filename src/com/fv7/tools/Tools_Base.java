@@ -29,20 +29,17 @@ import java.util.HashSet;
 import java.util.List;
 
 @DesignerComponent(
-    version = 31,
-    description = "Fondasi Tools: id pool global + util Tag untuk id komponen "
-        + "LUAR (auto-konversi teks angka: \"5\" = 5) + util dasar (JSON, URI, "
-        + "waktu, byte, mime). Butuh id acak murni? CreateUniqueId (acak "
-        + "1000..999999999, tanpa simpan) / CreateSuggestedUniqueId (acak + "
-        + "banding list UniqueIds). Id komponen luar? RegisterUniqueTagId (catat, "
-        + "tag dulu) / CreateUniqueTagId (buatkan acak + simpan) / "
-        + "CreateSuggestedUniqueTagId (acak + banding isi tag + simpan). "
-        + "Id per tipe (Download/Image/dll) ada "
-        + "di komponen pemiliknya masing-masing, bukan di sini. Konvensi "
-        + "awalan: Is = boolean (colok ke if), Call = async + hasil lewat "
-        + "event, Set = tanpa feedback, Get = nilai balik sinkron. Izin generik "
-        + "(manual + luar): RequestPermission(s) + IsPermissionGranted + "
-        + "GetGranted/DeniedPermissions + 10 Pilihan izin + GotPermission.",
+    version = 1,
+    description = "Tools_Base V2 (lembaran baru, semua tool mulai versi 1): fondasi "
+        + "semua Tools - id acak murni (CreateUniqueId/CreateSuggestedUniqueId), "
+        + "util Tag untuk id komponen luar (RegisterUniqueTagId, GetUniqueTagId, "
+        + "GetSuggestedUniqueTagId, daftar/cek/hapus tag), util dasar (JSON "
+        + "GetJsonText/GetJsonValue; URI GetUriEncoded/GetUriDecoded; waktu "
+        + "GetFormattedTime/GetSystemTime/ConvertTime; ukuran ConvertBytes/ConvertFileSize; "
+        + "GetMimeType), hub izin generik (RequestPermission(s), IsPermissionGranted, "
+        + "GetGrantedPermissions, GetDeniedPermissions, event GotPermission), "
+        + "GetToolsVersion/GetWhatsNew, OpJson/OpId/OpPermission, LastError, ErrorOccurred. "
+        + "Konvensi: Is = boolean ber-plug, Get/Create = ber-plug, Set = statement.",
     category = ComponentCategory.EXTENSION,
     nonVisible = true,
     androidMinSdk = 21,
@@ -107,13 +104,6 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     return id;
   }
 
-  @SimpleFunction(description = "SET: lepas paksa id yang macet (ruang UGD). "
-      + "Resep urut: Cancel/Stop/Remove pemiliknya DULU, ForceReleaseId "
-      + "TERAKHIR. Id macet bila cancel tidak melepas / crash di tengah. "
-      + "Tanpa feedback.")
-  public void ForceReleaseId(int id) {
-    Ids.release(id);
-  }
 
   // ================= ID TAG (util komponen LUAR) =================
 
@@ -121,7 +111,7 @@ public class Tools_Base extends AndroidNonvisibleComponent {
       + "Input: tag (nama kelompok). Hasil: number id. Sekali jalan tanpa banding (tabrakan "
       + "antar-acak praktis mustahil; manual 1..999 aman). Untuk kepastian beda dari isi tag, "
       + "pakai CreateSuggestedUniqueTagId. Beda dengan RegisterUniqueTagId yang mencatat id dari luar.")
-  public int CreateUniqueTagId(String tag) {
+  public int GetUniqueTagId(String tag) {
     String t = tag == null ? "" : tag.trim();
     if (t.length() == 0) {
       Shared.err(this, "Id", 0, "tag kosong");
@@ -136,7 +126,7 @@ public class Tools_Base extends AndroidNonvisibleComponent {
       + "dengan isi tag ini, lalu otomatis disimpan bila bukan duplikat. Input: tag. "
       + "Hasil: number id (sama = ganti lagi; beda = return + simpan; isi tag kosong = "
       + "langsung return + simpan). Tanpa input list — pembandingnya isi tag itu sendiri.")
-  public int CreateSuggestedUniqueTagId(String tag) {
+  public int GetSuggestedUniqueTagId(String tag) {
     String t = tag == null ? "" : tag.trim();
     if (t.length() == 0) {
       Shared.err(this, "Id", 0, "tag kosong");
@@ -219,10 +209,6 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     }
   }
 
-  @SimpleProperty(description = "SET: hapus SELURUH isi satu tag. Tanpa feedback.")
-  public void ClearTag(String tag) {
-    TagIds.clear(tag);
-  }
 
   @SimpleFunction(description = "Semua nama tag yang masih punya isi (URUT DIBUAT).")
   public List<String> GetAllTags() {
@@ -440,75 +426,11 @@ public class Tools_Base extends AndroidNonvisibleComponent {
         message, Boolean.valueOf(permanentlyDenied));
   }
 
-  @SimpleProperty(description = "Pilihan read-only: izin kamera (CADANGAN - belum ada bloknya). Colok ke RequestPermission(s) / "
-      + "IsPermissionGranted di sini (tanpa ketik string).",
-      category = PropertyCategory.BEHAVIOR)
-  public String PermissionCamera() {
-    return "android.permission.CAMERA";
-  }
-
-  @SimpleProperty(description = "Pilihan read-only: izin mikrofon, rekam suara (CADANGAN - belum ada bloknya). Colok ke RequestPermission(s) / "
-      + "IsPermissionGranted di sini.",
-      category = PropertyCategory.BEHAVIOR)
-  public String PermissionMicrophone() {
-    return "android.permission.RECORD_AUDIO";
-  }
-
-  @SimpleProperty(description = "Pilihan read-only: izin baca storage. Colok ke RequestPermission(s) / IsPermissionGranted di sini.",
-      category = PropertyCategory.BEHAVIOR)
-  public String PermissionReadStorage() {
-    return "android.permission.READ_EXTERNAL_STORAGE";
-  }
-
-  @SimpleProperty(description = "Pilihan read-only: izin tulis storage. Colok ke RequestPermission(s) / IsPermissionGranted di sini.",
-      category = PropertyCategory.BEHAVIOR)
-  public String PermissionWriteStorage() {
-    return "android.permission.WRITE_EXTERNAL_STORAGE";
-  }
-
-  @SimpleProperty(description = "Pilihan read-only: izin notifikasi (Android 13+). Colok ke RequestPermission(s) / IsPermissionGranted di sini.",
-      category = PropertyCategory.BEHAVIOR)
-  public String PermissionNotifications() {
-    return "android.permission.POST_NOTIFICATIONS";
-  }
-
-  @SimpleProperty(description = "Pilihan read-only: izin baca gambar (Android 13+). Colok ke RequestPermission(s) / IsPermissionGranted di "
-      + "sini.",
-      category = PropertyCategory.BEHAVIOR)
-  public String PermissionReadImages() {
-    return "android.permission.READ_MEDIA_IMAGES";
-  }
-
-  @SimpleProperty(description = "Pilihan read-only: izin baca video (Android 13+). Colok ke RequestPermission(s) / IsPermissionGranted di sini.",
-      category = PropertyCategory.BEHAVIOR)
-  public String PermissionReadVideo() {
-    return "android.permission.READ_MEDIA_VIDEO";
-  }
-
-  @SimpleProperty(description = "Pilihan read-only: izin baca audio (Android 13+). Colok ke RequestPermission(s) / IsPermissionGranted di sini.",
-      category = PropertyCategory.BEHAVIOR)
-  public String PermissionReadAudio() {
-    return "android.permission.READ_MEDIA_AUDIO";
-  }
-
-  @SimpleProperty(description = "Pilihan read-only: izin lokasi akurat (CADANGAN - belum ada bloknya). Colok ke RequestPermission(s) / "
-      + "IsPermissionGranted di sini.",
-      category = PropertyCategory.BEHAVIOR)
-  public String PermissionLocationFine() {
-    return "android.permission.ACCESS_FINE_LOCATION";
-  }
-
-  @SimpleProperty(description = "Pilihan read-only: izin lokasi kasar (CADANGAN - belum ada bloknya). Colok ke RequestPermission(s) / "
-      + "IsPermissionGranted di sini.",
-      category = PropertyCategory.BEHAVIOR)
-  public String PermissionLocationCoarse() {
-    return "android.permission.ACCESS_COARSE_LOCATION";
-  }
 
   // ================= JSON =================
 
   @SimpleFunction(description = "Encode list/dictionary/teks/angka/boolean jadi JSON.")
-  public String JsonEncode(Object value) {
+  public String GetJsonText(Object value) {
     try {
       return JsonUtil.getJsonRepresentation(value);
     } catch (Exception e) {
@@ -520,7 +442,7 @@ public class Tools_Base extends AndroidNonvisibleComponent {
 
   @SimpleFunction(description = "Decode teks JSON jadi dictionary/list. Gagal = \"\" + error (cek LastError(\"Json\"); pola guard: if hasil = "
       + "\"\" berarti gagal).")
-  public Object JsonDecode(String json) {
+  public Object GetJsonValue(String json) {
     try {
       return JsonUtil.getObjectFromJson(json == null ? "" : json);
     } catch (Exception e) {
@@ -533,7 +455,7 @@ public class Tools_Base extends AndroidNonvisibleComponent {
   // ================= URI =================
 
   @SimpleFunction(description = "Encode teks untuk URL (spasi jadi %20).")
-  public String UriEncode(String text) {
+  public String GetUriEncoded(String text) {
     try {
       String s = URLEncoder.encode(text == null ? "" : text, "UTF-8");
       StringBuilder sb = new StringBuilder();
@@ -552,7 +474,7 @@ public class Tools_Base extends AndroidNonvisibleComponent {
   }
 
   @SimpleFunction(description = "Decode teks URL-encoded.")
-  public String UriDecode(String text) {
+  public String GetUriDecoded(String text) {
     try {
       return URLDecoder.decode(text == null ? "" : text, "UTF-8");
     } catch (Exception e) {
@@ -562,14 +484,61 @@ public class Tools_Base extends AndroidNonvisibleComponent {
 
   // ================= FORMAT =================
 
-  @SimpleFunction(description = "Ubah milidetik jadi teks jam (m:ss / h:mm:ss) untuk Label.")
-  public String FormatTime(int millis) {
-    return Shared.formatTime(millis);
+  @SimpleFunction(description = "Ubah milidetik (Number/teks angka) jadi teks waktu sesuai Format: "
+      + "Jam:Menit:Detik (h:mm:ss), Menit:Detik (total menit:ss), Jam:Menit (h:mm), "
+      + "Jam, Menit, Detik (angka total). Format tak dikenal memakai Menit:Detik.")
+  public String GetFormattedTime(Object millis, String format) {
+    long ms = 0;
+    try {
+      if (millis instanceof Number) {
+        ms = ((Number) millis).longValue();
+      } else if (millis != null) {
+        ms = (long) Double.parseDouble(String.valueOf(millis).trim());
+      }
+    } catch (Exception e) {
+      ms = 0;
+    }
+    if (ms < 0) {
+      ms = 0;
+    }
+    long totalSec = ms / 1000;
+    long sec = totalSec % 60;
+    long totalMin = totalSec / 60;
+    long min = totalMin % 60;
+    long hr = totalMin / 60;
+    String f = format == null ? "" : format.trim();
+    if (f.equals("Jam:Menit:Detik")) {
+      return hr + ":" + pad2(min) + ":" + pad2(sec);
+    } else if (f.equals("Jam:Menit")) {
+      return hr + ":" + pad2(min);
+    } else if (f.equals("Jam")) {
+      return String.valueOf(hr);
+    } else if (f.equals("Menit")) {
+      return String.valueOf(totalMin);
+    } else if (f.equals("Detik")) {
+      return String.valueOf(totalSec);
+    }
+    return totalMin + ":" + pad2(sec);
   }
 
-  @SimpleFunction(description = "Ubah angka byte jadi teks (B/KB/MB/GB).")
-  public String ConvertBytes(long bytes) {
-    return Shared.convertBytes(bytes);
+  private static String pad2(long v) {
+    return v < 10 ? "0" + v : String.valueOf(v);
+  }
+
+  @SimpleFunction(description = "Ubah byte menjadi Number sesuai Unit (basis 1024: B/KB/MB/GB; "
+      + "satuan teks lain yang dikenal ikut diterima). Contoh: ConvertBytes(1048576, MB) = 1. "
+      + "Unit tak dikenal = -1.")
+  public double ConvertBytes(double bytes,
+      @Options(SizeUnit.class) String unit) {
+    int idx = Shared.sizeUnitIndex(unit);
+    if (idx < 0) {
+      return -1;
+    }
+    double div = 1;
+    for (int i = 0; i < idx; i = i + 1) {
+      div = div * 1024.0;
+    }
+    return bytes / div;
   }
 
   @SimpleFunction(description = "Daftar satuan ukuran yang diterima blok ukuran (urut kecil-besar: B..YB). Colok ke Spinner.Elements untuk UI "
@@ -636,153 +605,26 @@ public class Tools_Base extends AndroidNonvisibleComponent {
 
   @SimpleFunction(description = "Versi paket Tools (sama untuk semua Tools_* dalam satu .aix: wajib SAMA semua per rilis; beda = bug kemasan).")
   public int GetToolsVersion() {
-    return 33;
+    return 1;
   }
 
   @SimpleFunction(description = "BACA: catatan update paket Tools (dibaca lewat blok, "
       + "karena panel info extension tidak bisa diubah manual).")
   public String GetWhatsNew() {
-    return "v39 2026-12-04: GABUNGAN (isi v38 yang tertunda ikut mendarat — daftar rename unifikasi lihat entri v38 di bawah): "
-        + "SOKET PINDAH (breaking, blok lama merah — pasang ulang + colok ulang): ConvertTime (dari,ke,nilai)->(nilai,dari,ke) SAMA dgn ConvertFileSize; "
-        + "AnimateSlideIn (comp,direction,duration)->(comp,duration,direction); Download (url,fileName,folder,id)->(id,url,fileName,folder). "
-        + "REVAMP ID (breaking): SuggestId DIHAPUS (pakai CreateUniqueId/CreateSuggestedUniqueId); CreateTagId->CreateUniqueTagId; "
-        + "RegisterTagId(id,tag)->RegisterUniqueTagId(tag,id) (nama + urutan soket ganti); ToolsVersion->GetToolsVersion; "
-        + "baru CreateSuggestedUniqueId (banding list, tanpa simpan) + CreateSuggestedUniqueTagId (banding isi tag + simpan). "
-        + "GetBusyIds/GetSuggestedId batal mendarat (ditambah lalu dihapus revamp, tak pernah rilis). "
-        + "Versi naik: AdBlock 15, Audio 28, Base 31, Core 24, Downloader 30, File 32, Image 30, Layout 25, PdfView 4, Sheet 29, Style 27, Task 29, Webview 15. "
-        + "v38 2026-12-03: UNIFIKASI NAMA (breaking, blok lama merah — "
-        + "pasang ulang yang di-rename): Webview V-besar (CreateWebViewId dkk) + "
-        + "Clear*->SetClear* + hapus ZoomBy/AllowGeolocationAccess + ConsoleMessage "
-        + "id-dulu + BlobFileDownloaded(success,path,message) + CookiesRemoved "
-        + "success + OpWebView/WebViewShown/WebViewRemoved/ContentHeight->"
-        + "GetContentHeight + baru ProceedSslErrorRequest/ShortcutCreated (+event); "
-        + "File CopyOrMoveFile/BatchFiles + GetFileType + GetDuplicateFileCount; "
-        + "Task SetClearTaskExtras/SetHideOngoingNotification + BatchStarted/"
-        + "Finished; Downloader BatchStarted/Finished; Sheet CreateSimpleSheet/"
-        + "SetCancelNotification; AdBlock SetClearManualRules (+cermin Webview); "
-        + "Base GetBusyIds/GetSuggestedId/GetToolsVersion; Style ResetEffects; "
-        + "PdfView GetZoomPercent/SetZoomPercent + ErrorOccurred/LastError/"
-        + "OpPdfView; Image Slider/ScrollNext-Previous jadi ungu. Non-breaking: "
-        + "deskripsi basi dibetulkan + klarifikasi. Versi naik: AdBlock 14, "
-        + "Base 30, Downloader 29, File 31, Image 29, PdfView 3, Sheet 28, "
-        + "Style 26, Task 28, Webview 14. "
-        + "v37 2026-12-03: Image +CreateImageScroll (scroll bebas) + slider flick "
-        + "VelocityTracker; AdBlock partisi per fungsi (Host 3/Rule 17/White 2/"
-        + "Cosmetic 4; UBOAnnoyances dibuang dari dropdown+default; Semua = "
-        + "per-tipe) + bawaan 27->26. Versi naik: Image 28, Webview 13, "
-        + "AdBlock 13. "
-        + "v36 2026-12-01: ID KEBAL (logika dasar: id = alamat blok; aktif "
-        + "sejak registrasi, nonaktif HANYA via blok penghapus/Remove; "
-        + "selesai/error/pause/stop/cancel/dismiss TIDAK lagi menonaktifkan). "
-        + "Audio/Video/Task/Downloader/Sheet: id selesai/error tetap aktif, "
-        + "putar/ulang id yang sama langsung bisa tanpa Remove dulu "
-        + "(Video: blokir Play ulang hanya saat masih bunyi). "
-        + "Versi naik: Audio 27, Downloader 28, Sheet 27, Task 27, Video 27. "
-        + "v35 2026-11-30: ANTI-CACHE + BLOK UNGU (breaking: 33 blok hijau "
-        + "jadi ungu, blok lama merah — pasang ulang). 33 blok perintah ber-id "
-        + "hijau (@SimpleProperty) jadi ungu (@SimpleFunction): Audio/Video "
-        + "Pause/Resume/Stop/Forward/Backward; Downloader Cancel/Pause/Resume; "
-        + "Task Pause/Resume/ClearTaskExtras/HideOngoingNotification/CancelAlarm; "
-        + "Sheet CancelNotification; Image ResetZoom; PdfView NextPage/PrevPage; "
-        + "Webview GoBack/GoForward/Reload/Stop/DismissJsAlert/WebView/"
-        + "ClearFormData/ClearInternalHistory/Pause/Resume; Base ForceReleaseId. "
-        + "Get*/Is* (259 blok) tetap biru bisa dicolok. File lokal tidak lagi "
-        + "disalin ke cache (baca/tulis langsung di path; copy/move terima "
-        + "content://; Audio/Video putar content:// langsung; Pdf/PdfView buka "
-        + "content:// langsung; Image URL satu salinan per URL; Base64ToPicture "
-        + "dibatasi 20 terbaru). Versi naik: Audio 26, Base 29, Downloader 27, "
-        + "File 30, Image 27, Pdf 2, PdfView 2, Sheet 26, Task 26, Video 26, "
-        + "Webview 12. "
-        + "v34 2026-11-28: Base 28 (ConvertTime/GetTimeUnits/GetSystemTime); "
-        + "AdBlock 12; File 29 (GotFileSize 6-param); Webview 11 "
-        + "(GetSslCertificate->RequestSslCertificate, nama Call* dihapus). "
-        + "v33 2026-11-27: KOMPONEN BARU Tools_Pdf v1 + Tools_PdfView v1 "
-        + "(16 komponen). Pdf: teks per halaman/semua + judul/penulis/ukuran "
-        + "halaman + render PNG/JPG (parser murni-Java). PdfView ber-id: "
-        + "CreatePdfView + swipe/navigasi + zoom + 4 event opsional. BREAKING "
-        + "File (v27->v28): salin/pindah 5->2 (CopyOrMovedFile + "
-        + "CopyOrMovedBatchFiles + dialog duplikat) + FileSize->GetFileSize/"
-        + "RequestFileSize/GotFileSize + helper SizeUnit; Base (v26->v27): "
-        + "GetSizeUnits + ConvertFileSize; Downloader (v25->v26): torrent "
-        + "otomatis; Webview (v9->v10) + AdBlock (v10->v11): mesin statik. "
-        + "Blok lama yang dihapus harus pasang ulang. "
-        + "v23 2026-11-21: REDESAIN IZIN (breaking, blok lama merah): Base = hub "
-        + "generik (RequestPermission(s) + IsPermissionGranted + "
-        + "GetGranted/DeniedPermissions + 10 Pilihan izin + GotPermission); File = "
-        + "SetStoragePermission; Sheet = SetNotificationPermission; Task = "
-        + "SetExactAlarmPermission; Call lama + helper File dihapus; GotPermission "
-        + "4-param (permanentlyDenied = user vs permanen); operasi File/Compress/"
-        + "Downloader/Image/Style gate mandiri. "
-        + "v22 2026-11-20: File +GetFileHash(path, algorithm) hash isi "
-        + "(MD5/SHA-1/SHA-224/SHA-256/SHA-384/SHA-512) + Helper merah Type "
-        + "(dropdown; soket terima merah/teks manual) + IsDuplicateFileOrDirectory "
-        + "jadi cek nama PERSIS (counter _N/(N) hanya untuk hitungan Many) + "
-        + "sapuan kata: Helper = blok merah. "
-        + "v21 2026-11-20: BREAKING nilai ukuran: SEMUA soket dp->pixel "
-        + "mentah (Style 9 blok + Sheet + slider; angka dp lama kali ~2-3). "
-        + "Image: slider setara ListView (create +width/height/fit; SetSliderSize/"
-        + "Fit/Spacing/Selected/Visible; Get Width/Height/Fit/Spacing/Visible/"
-        + "Selected/Image/Failed/Preload; lazy SetSliderPreload OTOMATIS + ingat "
-        + "posisi SetSliderRememberPosition; IsImageLoading; SliderCreated pakai "
-        + "sliderId; batas Exif dicatat; cache URL 80MB). Downloader "
-        + "+GetDownloadAttempts. Sheet +GetSheetHeight + beda daftar/Aktif. File "
-        + "GetFileName rujuk GuessFileName. Fasad LastError gabungan 12 "
-        + "pemilik. RENCANA: reserves kamera/mic/lokasi jadi blok nyata; 6 uji "
-        + "HP (pemilik). "
-        + "v20 2026-11-20: RILIS BREAKING (pengguna tunggal = pemilik; "
-        + "proyek lama wajib pasang ulang blok yang di-rename). HAPUS: 72 "
-        + "cermin per-tipe Tools_Base (diet 99->31 blok); IsAudioPlaying/"
-        + "IsVideoPlaying; GetPendingTaskIds; Downloader.GetFileName (pakai "
-        + "GuessFileName); SaveTagId->RegisterTagId; ReleaseId->"
-        + "SetForceReleaseId; ClearTag/ClearVars/ClearTaskExtras->SetClearTag/"
-        + "SetClearVars/SetClearTaskExtras; File GetPermission->"
-        + "RequestPermission; CallSetAlarm/CallSetRepeatingAlarm->"
-        + "ScheduleAlarm/ScheduleRepeatingAlarm (+ScheduleDailyAt); "
-        + "Sheet SetShowToast/SetShowNotification->ShowToast/"
-        + "SetNotification (+event ToastShown/NotificationShown); "
-        + "RegisterSheet pecah: RegisterSheet(id,content)+SetSheetStyle (+"
-        + "ShowSimpleSheet, CreateNotificationId); Layout GetLayout(id)+"
-        + "GetLayoutAs(type,id), param layout->type di 9 blok (+IsLayoutGone, "
-        + "LayoutRemoved, SetClearLayoutsIn); Style SetStroke urutan baru "
-        + "(comp,color,widthDp,dashed,dashLen,dashGap) + Orientation*/"
-        + "Direction* + background KHUSUS lokal/asset (BUKAN URL); "
-        + "Compress ListZipContents->GetZipEntries + percent 0-100 + cancel "
-        + "hapus ZIP sebagian; File success jadi #1 di 10 event + "
-        + "IsCopyOrMoveBusy + CopyFile/MoveFile + AppendFile + GetLastModified/"
-        + "IsFileReadable; Core Set* diam->lapor ErrorOccurred + "
-        + "InvokeDynamic->InvokeDynamic + GetDynamicType/16 Type*/"
-        + "IsDynamicVisible; Image slider TANPA batas jumlah + cache URL 50MB "
-        + "MD5 (+SetClearImageCache) + IsSliderAutoPlay/GetSliderInterval/"
-        + "GetImageCount; Task IsTaskPaused/GetTaskElapsed/GetTaskRemaining + "
-        + "AlarmsRestored; Audio/Video IsAudioPaused/IsVideoPaused + "
-        + "SetForward/Backward*By + volume/loop/speed per-id + 4 designer "
-        + "props; Downloader IsDownloadPaused + Get* + RetryDownload. "
-        + "ALIAS pindah (tetap jalan): tipe file 'vidio'->video. RENCANA v21: "
-        + "paket migrasi event besar (CoreClicked dkk); reserves kamera/mic/"
-        + "lokasi di File (dicadangkan 2026-11-20) jadi blok nyata. "
-        + "v19: Image ShowImage +width/height/fit, slider +paths, +"
-        + "SetImageSource; fasad satu pintu. "
-        + "v18 2026-11-18: 3 blok duplikat 1-input "
-        + "(IsDuplicateFileOrDirectory boolean, GetManyDuplicateFileOr-"
-        + "Directory number, GetListDuplicateFileOrDirectory list; keluarga "
-        + "counter _N/(N), 1 folder tanpa subfolder; + IsTagIdExists(tag); "
-        + "+ SetLayoutVisible/IsLayoutExists/IsLayoutVisible (tipe+id wajib "
-        + "cocok); + GetLayout/SetLayoutSize/BackgroundColor/Alignment/"
-        + "GetLayoutWidth/Height; create layout +lebar/tinggi/visible/warna; "
-        + "Core create Button/Label/TextBox/Image +lebar/tinggi + "
-        + "SetDynamicSize/Visible/Text/TextColor/BackgroundColor + "
-        + "GetDynamicWidth/Height; Image +SetImageSize/Visible/Fit + "
-        + "GetImageWidth/Height +IsImageVisible (BREAKING: proyek lama yang "
-        + "pakai create di atas wajib pasang ulang bloknya); + Tools_All_in_One "
-        + "(fasad 460 blok 12 tools + ikon, event dicerminkan via bus)). "
-        + "v17 2026-11-17: Download 4 pintu (http/data:/content:/file:); "
-        + "GuessFileName + FileNameGuessed; versi anotasi 17 + catatan "
-        + "update per komponen. v16: gate izin otomatis 16 operasi storage; "
-        + "IsAllFilesAccessGranted/OpenAllFilesAccessSettings; "
-        + "Is/CallEnsure*Permission + 10 blok Permission; "
-        + "MANAGE_EXTERNAL_STORAGE. v15: aturan Is/Call/Set final. "
-        + "v14: direktori Android + notifikasi download. v13: hapus scope, "
-        + "root /storage/emulated/0.";
+    return "V2 2026-12-17 (lembaran baru, semua tool mulai versi 1): "
+        + "RENAME (breaking, blok lama merah - pasang ulang): JsonEncode->GetJsonText; "
+        + "JsonDecode->GetJsonValue; UriEncode->GetUriEncoded; UriDecode->GetUriDecoded; "
+        + "CreateUniqueTagId->GetUniqueTagId; CreateSuggestedUniqueTagId->GetSuggestedUniqueTagId. "
+        + "BARU: GetFormattedTime(millis, format) menggantikan FormatTime - pilihan "
+        + "Jam:Menit:Detik/Menit:Detik/Jam:Menit/Jam/Menit/Detik, millis boleh Number atau teks angka. "
+        + "BERUBAH: ConvertBytes kini Number (bytes, unit), dulu teks. "
+        + "DIHAPUS dari Base: ForceReleaseId, ClearTag, helper Permission* (pakai teks izin/platform). "
+        + "ErrorOccurred + OpJson/OpId/OpPermission + LastError dipertahankan. "
+        + "PAKET V2 (breaking): Tools_Core di-RENAME menjadi Tools_Dynamic; "
+        + "Tools_PdfView DIGABUNG ke Tools_Pdf (komponen PdfView hilang); "
+        + "Tools_AdBlock bukan lagi komponen palet (mesinnya dipakai Tools_Webview); blok manual Webview kini satu pintu AddManualAdBlock (Type Host/Rule/Cosmetic/Whitelist/Auto) menggantikan AddManualRule/AddManualRules/AddAdBlockHosts. "
+        + "BARU: Tools_Dynamic, Tools_Chart, Tools_Data, Tools_List, Tools_Net. "
+        + "Proyek V1: pasang ulang blok yang berganti nama/komponen.";
   }
 
   // ================= OP + ERROR =================

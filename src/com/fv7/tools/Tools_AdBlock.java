@@ -41,28 +41,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-@DesignerComponent(
-    version = 15,
-    description = "(Digabung ke Tools_Webview: proyek baru cukup pakai Tools_Webview. Komponen ini dipertahankan agar proyek lama tetap jalan.) Tools_AdBlock: mesin AdBlock AUTO ala 1DM — banyak list beda "
-        + "tipe dipakai SEKALIGUS dalam satu mesin gabungan (bukan per-id). "
-        + "Sumber bawaan 26 URL (EasyList, uAssets, AdGuard, Fanboy, ABPindo, "
-        + "oisd, 1Hosts, yoyo, anti-adblock; UBOAnnoyances dibuang karena "
-        + "isinya cuma !#include tanpa aturan). Download + parse + pisah ke 4 "
-        + "ember OTOMATIS: hosts, network rules, whitelist (@@), cosmetic (##). "
-        + "Event AdBlockUpdated membawa var TERPISAH yang sudah tersaring — "
-        + "var adhost = pasti host, tidak campur rules. Keluaran teks newline "
-        + "langsung colok Sunny (AdHosts / AddFilterRules) + format umum list. "
-        + "Update: Manual / TiapBuka / Harian / Mingguan / Auto-ikut-pembuat "
-        + "(! Expires:, fallback Harian). Global tanpa id (dipakai bareng "
-        + "semua webview). Konvensi: Is = boolean, Call = async + event, "
-        + "Set = diam (gagal via ErrorOccurred), Get = sync. Input fleksibel: "
-        + "list ATAU teks (\",\" utama, newline/\";\" ikut diterima).",
-    category = ComponentCategory.EXTENSION,
-    nonVisible = true,
-    androidMinSdk = 21,
-    iconName = "aiwebres/tools_adblock.jpg",
-    helpUrl = "https://github.com/VB-7/MiT-File_Manager")
-@SimpleObject(external = true)
 @UsesPermissions({"android.permission.INTERNET",
     "android.permission.ACCESS_NETWORK_STATE"})
 public class Tools_AdBlock extends AndroidNonvisibleComponent {
@@ -73,6 +51,8 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
   public static final String K_ENABLED = "enabled";
   public static final String K_CUSTOM = "customSources";
   public static final String K_MANUAL = "manualRules";
+  public static final String K_BLACKLIST = "userBlacklist";
+  public static final String K_TMANUAL = "typedManualRules";
   public static final String K_SETHOST = "setHost";
   public static final String K_SETRULE = "setRule";
   public static final String K_SETWHITE = "setWhite";
@@ -227,6 +207,8 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
   public static final ArrayList<String> netRules = new ArrayList<String>();
   public static final ArrayList<String> whitelist = new ArrayList<String>();
   public static final ArrayList<String> manual = new ArrayList<String>();
+  public static final ArrayList<String> userBlacklist = new ArrayList<String>();
+  public static final ArrayList<String> typedManual = new ArrayList<String>();
   public static final ArrayList<String> hostLines = new ArrayList<String>();
   public static final ArrayList<String> ruleLines = new ArrayList<String>();
   public static final ArrayList<String> whiteLines = new ArrayList<String>();
@@ -239,6 +221,9 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
   public static boolean enabled = false;
   public static long blockedCount = 0;
   public static long allowedCount = 0;
+  public static long blockedHostCount = 0;
+  public static long blockedRuleCount = 0;
+  public static long blockedCosmeticCount = 0;
   public static String updateMode = MODE_HARIAN;
   public static long lastUpdate = 0;
   public static boolean refreshing = false;
@@ -277,7 +262,9 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
     adInitDone = true;
     loadPrefs();
     loadCache();
+    loadTypedManual();
     loadManual();
+    loadBlacklist();
     loadStores();
     if (storesEmpty() && bucketsNonEmpty()) {
       importBucketsToStores();
@@ -285,6 +272,7 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
       rebuildBuckets();
     }
     foldManualToStores();
+    migrateBlacklistToManual();
     saveStores();
     maybeAutoRefresh();
   }
@@ -414,7 +402,7 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
         String[] parts = t.split("\n");
         for (int i = 0; i < parts.length; i = i + 1) {
           String s = parts[i].trim();
-          if (s.length() > 0) {
+          if (s.length() > 0 && !out.contains(s)) {
             out.add(s);
           }
         }
@@ -515,6 +503,349 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
     }
   }
 
+  public static void loadBlacklist() {
+    ArrayList<String> kept = new ArrayList<String>();
+    try {
+      SharedPreferences p = adCtx.getSharedPreferences(PREFS,
+          Context.MODE_PRIVATE);
+      String c = p.getString(K_BLACKLIST, "");
+      if (c != null) {
+        String[] parts = c.split("\n");
+        for (int i = 0; i < parts.length; i = i + 1) {
+          String s = parts[i].trim();
+          if (s.length() > 0 && !kept.contains(s) && looksDomain(s)) {
+            kept.add(s);
+          }
+        }
+      }
+    } catch (Exception e) {
+      // abaikan
+    }
+    synchronized (lock) {
+      userBlacklist.clear();
+      userBlacklist.addAll(kept);
+    }
+  }
+
+  public static String typedTypeOf(String entry) {
+    if (entry == null) {
+      return "";
+    }
+    int p = entry.indexOf("::");
+    if (p <= 0) {
+      return "";
+    }
+    String tp = entry.substring(0, p);
+    if (tp.equals("host") || tp.equals("rule") || tp.equals("white")
+        || tp.equals("cosmetic")) {
+      return tp;
+    }
+    return "";
+  }
+
+  public static String typedLineOf(String entry) {
+    if (entry == null) {
+      return "";
+    }
+    int p = entry.indexOf("::");
+    if (p <= 0 || typedTypeOf(entry).length() == 0) {
+      return "";
+    }
+    return entry.substring(p + 2);
+  }
+
+  public static ArrayList<String> typedTypesOfRaw(String raw) {
+    ArrayList<String> out = new ArrayList<String>();
+    if (raw == null) {
+      return out;
+    }
+    synchronized (lock) {
+      for (int i = 0; i < typedManual.size(); i = i + 1) {
+        String e = typedManual.get(i);
+        String tp = typedTypeOf(e);
+        if (tp.length() > 0 && raw.equals(typedLineOf(e))
+            && !out.contains(tp)) {
+          out.add(tp);
+        }
+      }
+    }
+    return out;
+  }
+
+  public static String canonicalTypedLine(String typeNorm, String raw) {
+    String t = raw == null ? "" : raw.trim();
+    if (!usableManualLine(t)) {
+      return "";
+    }
+    if ("host".equals(typeNorm)) {
+      String d = lowerHost(derivedHostOf(t));
+      return looksDomain(d) ? d : "";
+    }
+    if ("white".equals(typeNorm)) {
+      if (t.startsWith("@@")) {
+        return t;
+      }
+      String d = lowerHost(derivedHostOf(t));
+      if (!looksDomain(d)) {
+        return "";
+      }
+      return "@@||" + d + "^";
+    }
+    if ("rule".equals(typeNorm) || "cosmetic".equals(typeNorm)) {
+      return t;
+    }
+    return "";
+  }
+
+  public static void classifyTypedLine(String typeNorm, String line) {
+    if (line == null || typeNorm == null) {
+      return;
+    }
+    String t = line.trim();
+    if (t.length() == 0) {
+      return;
+    }
+    synchronized (lock) {
+      if ("host".equals(typeNorm)) {
+        String d = lowerHost(derivedHostOf(t));
+        if (looksDomain(d) && !hosts.contains(d)) {
+          hosts.add(d);
+        }
+      } else if ("rule".equals(typeNorm)) {
+        if (!netRules.contains(t)) {
+          netRules.add(t);
+        }
+        String d = domainOfRule(t);
+        if (d.length() > 2 && looksDomain(d) && !hosts.contains(d)) {
+          hosts.add(d);
+        }
+      } else if ("white".equals(typeNorm)) {
+        if (!whitelist.contains(t)) {
+          whitelist.add(t);
+        }
+        String d = domainOfRule(t);
+        if (d.length() > 0 && !hosts.contains("@@" + ":" + d)) {
+          hosts.add("@@" + ":" + d);
+        }
+      } else if ("cosmetic".equals(typeNorm)) {
+        if (!cosmetics.contains(t)) {
+          cosmetics.add(t);
+        }
+      }
+    }
+  }
+
+  public static void classifyManualEntry(String raw) {
+    ArrayList<String> types = typedTypesOfRaw(raw);
+    if (types.isEmpty()) {
+      classifyLine(raw);
+      return;
+    }
+    for (int i = 0; i < types.size(); i = i + 1) {
+      classifyTypedLine(types.get(i), raw);
+    }
+  }
+
+  public static void classifyStoreLine(String line, String storeType) {
+    if (typedTypesOfRaw(line).contains(storeType)) {
+      classifyTypedLine(storeType, line);
+    } else {
+      classifyLine(line);
+    }
+  }
+
+  public static void routeManualEntry(String raw) {
+    ArrayList<String> types = typedTypesOfRaw(raw);
+    if (types.isEmpty()) {
+      routeToStore(raw);
+      return;
+    }
+    String t = raw == null ? "" : raw.trim();
+    synchronized (lock) {
+      for (int i = 0; i < types.size(); i = i + 1) {
+        ArrayList<String> st = storeFor(types.get(i));
+        if (st != null && t.length() > 0 && !st.contains(t)) {
+          st.add(t);
+        }
+      }
+    }
+  }
+
+  public static boolean manualHasEquivalent(String typeNorm, String line) {
+    synchronized (lock) {
+      for (int i = 0; i < manual.size(); i = i + 1) {
+        String e = manual.get(i);
+        String et = e == null ? "" : e.trim();
+        if (et.equals(line)) {
+          return true;
+        }
+        if ("host".equals(typeNorm) && categoryOf(et) == 1) {
+          if (lowerHost(derivedHostOf(et)).equals(line)) {
+            return true;
+          }
+        }
+        if ("white".equals(typeNorm) && categoryOf(et) == 3) {
+          String ce = et;
+          if (!ce.startsWith("@@")) {
+            String d = lowerHost(derivedHostOf(et));
+            ce = looksDomain(d) ? "@@||" + d + "^" : "";
+          }
+          if (ce.length() > 0 && ce.equals(line)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  public static boolean manualHasEquivalentAuto(String s) {
+    int c = categoryOf(s);
+    if (c == 1) {
+      String d = lowerHost(derivedHostOf(s));
+      return d.length() > 0 && manualHasEquivalent("host", d);
+    }
+    if (c == 3) {
+      String cs = s == null ? "" : s.trim();
+      if (!cs.startsWith("@@")) {
+        String d = lowerHost(derivedHostOf(cs));
+        cs = looksDomain(d) ? "@@||" + d + "^" : "";
+      }
+      return cs.length() > 0 && manualHasEquivalent("white", cs);
+    }
+    return manualHasEquivalent("", s == null ? "" : s.trim());
+  }
+
+  public static boolean addTypedManualLine(String typeNorm, String raw) {
+    if ("auto".equals(typeNorm)) {
+      String t = raw == null ? "" : raw.trim();
+      if (!usableManualLine(t)) {
+        return false;
+      }
+      if (categoryOf(t) == 1) {
+        return addTypedManualLine("host", t);
+      }
+      ArrayList<String> one = new ArrayList<String>();
+      one.add(t);
+      return addManualLines(one) > 0;
+    }
+    String line = canonicalTypedLine(typeNorm, raw);
+    if (line.length() == 0) {
+      return false;
+    }
+    String tag = typeNorm + "::" + line;
+    if (manualHasEquivalent(typeNorm, line)) {
+      return false;
+    }
+    synchronized (lock) {
+      if (typedManual.contains(tag)) {
+        return false;
+      }
+      manual.add(line);
+      typedManual.add(tag);
+      ArrayList<String> st = storeFor(typeNorm);
+      if (st != null && !st.contains(line)) {
+        st.add(line);
+      }
+    }
+    classifyTypedLine(typeNorm, line);
+    persistIfReady();
+    persistStoresIfReady();
+    saveManualIfReady();
+    saveTypedManualIfReady();
+    return true;
+  }
+
+  public static void migrateBlacklistToManual() {
+    ArrayList<String> doms;
+    synchronized (lock) {
+      doms = new ArrayList<String>(userBlacklist);
+    }
+    boolean changed = false;
+    for (int i = 0; i < doms.size(); i = i + 1) {
+      String dom = lowerHost(doms.get(i) == null ? "" : doms.get(i));
+      if (!looksDomain(dom)) {
+        continue;
+      }
+      String tag = "host::" + dom;
+      synchronized (lock) {
+        if (!manual.contains(dom)
+            && !manualHasEquivalent("host", dom)) {
+          manual.add(dom);
+          changed = true;
+        }
+        if (!typedManual.contains(tag)) {
+          typedManual.add(tag);
+          changed = true;
+        }
+        ArrayList<String> st = storeFor("host");
+        if (st != null && !st.contains(dom)) {
+          st.add(dom);
+          changed = true;
+        }
+      }
+      classifyTypedLine("host", dom);
+    }
+    if (changed) {
+      persistIfReady();
+      persistStoresIfReady();
+      saveManualIfReady();
+      saveTypedManualIfReady();
+    }
+  }
+
+  public static void loadTypedManual() {
+    ArrayList<String> kept = new ArrayList<String>();
+    try {
+      SharedPreferences p = adCtx.getSharedPreferences(PREFS,
+          Context.MODE_PRIVATE);
+      String c = p.getString(K_TMANUAL, "");
+      if (c != null) {
+        String[] parts = c.split("\n");
+        for (int i = 0; i < parts.length; i = i + 1) {
+          String s = parts[i].trim();
+          if (s.length() > 0 && typedTypeOf(s).length() > 0
+              && typedLineOf(s).length() > 0 && !kept.contains(s)) {
+            kept.add(s);
+          }
+        }
+      }
+    } catch (Exception e) {
+      // abaikan
+    }
+    synchronized (lock) {
+      typedManual.clear();
+      typedManual.addAll(kept);
+    }
+  }
+
+  public static void saveTypedManual() {
+    try {
+      StringBuilder sb = new StringBuilder();
+      synchronized (lock) {
+        for (int i = 0; i < typedManual.size(); i = i + 1) {
+          if (i > 0) {
+            sb.append('\n');
+          }
+          sb.append(typedManual.get(i));
+        }
+      }
+      SharedPreferences p = adCtx.getSharedPreferences(PREFS,
+          Context.MODE_PRIVATE);
+      p.edit().putString(K_TMANUAL, sb.toString()).apply();
+    } catch (Exception e) {
+      // abaikan
+    }
+  }
+
+  public static void saveTypedManualIfReady() {
+    try {
+      saveTypedManual();
+    } catch (Exception e) {
+      // abaikan
+    }
+  }
+
   public static boolean usableManualLine(String t) {
     if (t == null) {
       return false;
@@ -540,7 +871,7 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
         copy = new ArrayList<String>(manual);
       }
       for (int i = 0; i < copy.size(); i = i + 1) {
-        classifyLine(copy.get(i));
+        classifyManualEntry(copy.get(i));
       }
     } catch (Exception e) {
       // abaikan
@@ -627,7 +958,7 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
       for (int i = 0; i < lines.size(); i = i + 1) {
         String raw = lines.get(i);
         String s = raw == null ? "" : raw.trim();
-        if (!usableManualLine(s) || manual.contains(s)) {
+        if (!usableManualLine(s) || manualHasEquivalentAuto(s)) {
           continue;
         }
         manual.add(s);
@@ -652,6 +983,13 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
     boolean out = false;
     synchronized (lock) {
       out = manual.remove(s);
+      if (out) {
+        for (int i = typedManual.size() - 1; i >= 0; i = i - 1) {
+          if (s.equals(typedLineOf(typedManual.get(i)))) {
+            typedManual.remove(i);
+          }
+        }
+      }
     }
     if (out) {
       dropManualEffects(s);
@@ -664,6 +1002,7 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
       persistIfReady();
       persistStoresIfReady();
       saveManualIfReady();
+      saveTypedManualIfReady();
     }
     return out;
   }
@@ -673,6 +1012,7 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
     synchronized (lock) {
       copy = new ArrayList<String>(manual);
       manual.clear();
+      typedManual.clear();
     }
     for (int i = 0; i < copy.size(); i = i + 1) {
       dropManualEffects(copy.get(i));
@@ -686,6 +1026,7 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
     persistIfReady();
     persistStoresIfReady();
     saveManualIfReady();
+    saveTypedManualIfReady();
   }
 
   public static boolean storesEmpty() {
@@ -818,16 +1159,16 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
       cosmetics.clear();
     }
     for (int i = 0; i < h.size(); i = i + 1) {
-      classifyLine(h.get(i));
+      classifyStoreLine(h.get(i), "host");
     }
     for (int i = 0; i < r.size(); i = i + 1) {
-      classifyLine(r.get(i));
+      classifyStoreLine(r.get(i), "rule");
     }
     for (int i = 0; i < w.size(); i = i + 1) {
-      classifyLine(w.get(i));
+      classifyStoreLine(w.get(i), "white");
     }
     for (int i = 0; i < c.size(); i = i + 1) {
-      classifyLine(c.get(i));
+      classifyStoreLine(c.get(i), "cosmetic");
     }
   }
 
@@ -837,8 +1178,8 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
       copy = new ArrayList<String>(manual);
     }
     for (int i = 0; i < copy.size(); i = i + 1) {
-      routeToStore(copy.get(i));
-      classifyLine(copy.get(i));
+      routeManualEntry(copy.get(i));
+      classifyManualEntry(copy.get(i));
     }
     persistStoresIfReady();
   }
@@ -917,6 +1258,9 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
       return "rule";
     }
     if (t.equals("putih")) {
+      return "white";
+    }
+    if (t.equals("whitelist")) {
       return "white";
     }
     if (t.equals("kosmetik")) {
@@ -1425,8 +1769,8 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
       copy = new ArrayList<String>(manual);
     }
     for (int i = 0; i < copy.size(); i = i + 1) {
-      routeToStore(copy.get(i));
-      classifyLine(copy.get(i));
+      routeManualEntry(copy.get(i));
+      classifyManualEntry(copy.get(i));
     }
   }
 
@@ -1435,8 +1779,21 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
     synchronized (lock) {
       copy = new ArrayList<String>(manual);
     }
+    String catType = cat == 1 ? "host" : cat == 2 ? "rule"
+        : cat == 3 ? "white" : cat == 4 ? "cosmetic" : "";
     for (int i = 0; i < copy.size(); i = i + 1) {
-      if (categoryOf(copy.get(i)) == cat) {
+      ArrayList<String> types = typedTypesOfRaw(copy.get(i));
+      if (!types.isEmpty()) {
+        if (types.contains(catType)) {
+          synchronized (lock) {
+            ArrayList<String> st = storeFor(catType);
+            if (st != null && !st.contains(copy.get(i))) {
+              st.add(copy.get(i));
+            }
+          }
+          classifyTypedLine(catType, copy.get(i));
+        }
+      } else if (categoryOf(copy.get(i)) == cat) {
         routeToStore(copy.get(i));
         classifyLine(copy.get(i));
       }
@@ -1849,10 +2206,12 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
           }
         }
         if (hostBlocked(host)) {
+          blockedHostCount = blockedHostCount + 1;
           return true;
         }
         for (int i = 0; i < netRules.size(); i = i + 1) {
           if (matchRule(netRules.get(i), u, host)) {
+            blockedRuleCount = blockedRuleCount + 1;
             return true;
           }
         }
@@ -2057,33 +2416,70 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
       StringBuilder js = new StringBuilder();
       js.append("(function(){try{");
       if (scOn("popup") || scOn("redirect")) {
-        js.append("if(!window.__fv7pop){window.__fv7pop=1;window.__fv7g=0;");
+        js.append("if(!window.__fv7pop){window.__fv7pop=1;window.__fv7g=0;window.__fv7ok=false;");
         js.append("['click','touchstart','keydown'].forEach(function(e){");
-        js.append("document.addEventListener(e,function(){window.__fv7g=Date.now();},true);});");
+        js.append("document.addEventListener(e,function(ev){window.__fv7g=Date.now();");
+        js.append("try{var t=ev.target;window.__fv7ok=!!(t&&t.closest&&t.closest('a,button,input,select,textarea,label,summary,[role=button]'));}catch(err){window.__fv7ok=false;}},true);});");
         js.append("var __open=window.open;window.open=function(){");
-        js.append("try{if(Date.now()-window.__fv7g>1500){return null;}}catch(e){}");
+        js.append("try{if(Date.now()-window.__fv7g>1500||!window.__fv7ok){return null;}}catch(e){}");
         js.append("try{return __open.apply(window,arguments);}catch(e){return null;}};}");
       }
       if (scOn("antiadblock")) {
         js.append("try{if(typeof window.adsbygoogle==='undefined'){window.adsbygoogle={loaded:true};}");
         js.append("if(typeof window.canRunAds==='undefined'){window.canRunAds=true;}");
         js.append("if(typeof window.fuckAdBlock==='undefined'){window.fuckAdBlock={on:function(){},check:function(){return false;}};}");
-        js.append("if(typeof window.BlockAdBlock==='undefined'){window.BlockAdBlock={};}catch(e){}");
+        js.append("if(typeof window.BlockAdBlock==='undefined'){window.BlockAdBlock={};}}catch(e){}");
       }
       if (scOn("redirect")) {
-        js.append("try{var __m=document.querySelectorAll('meta[http-equiv]');");
+        js.append("try{var __rm=function(){try{var __m=document.querySelectorAll('meta[http-equiv]');");
         js.append("for(var i=0;i<__m.length;i++){try{var h=__m[i].getAttribute('http-equiv');");
-        js.append("if(h&&h.toLowerCase()==='refresh'){__m[i].parentNode.removeChild(__m[i]);}}catch(e){}}}catch(e){}");
+        js.append("if(h&&h.toLowerCase()==='refresh'&&__m[i].parentNode){__m[i].parentNode.removeChild(__m[i]);}}catch(e){}}}catch(e){}};");
+        js.append("__rm();");
+        js.append("try{new MutationObserver(function(){__rm();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}}catch(e){}");
       }
       if (scOn("overlay")) {
         js.append("if(!window.__fv7ov){window.__fv7ov=1;");
-        js.append("var __kill=function(){try{var els=document.querySelectorAll('body div');");
-        js.append("for(var i=0;i<els.length;i++){try{var s=window.getComputedStyle(els[i]);");
-        js.append("if(s&&(s.position==='fixed'||s.position==='sticky')){");
-        js.append("var r=els[i].getBoundingClientRect();");
-        js.append("if(r.width>innerWidth*0.8&&r.height>innerHeight*0.5&&parseInt(s.zIndex||'0',10)>=999){");
-        js.append("els[i].style.setProperty('display','none','important');}}}}catch(e){}};");
-        js.append("try{new MutationObserver(function(){__kill();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}");
+        js.append("var __dead=function(el){try{");
+        js.append("el.style.setProperty('display','none','important');");
+        js.append("el.style.setProperty('pointer-events','none','important');");
+        js.append("el.style.setProperty('visibility','hidden','important');}catch(e){}};");
+        js.append("var __kill=function(){try{");
+        js.append("var els=document.querySelectorAll('iframe,body div,body ins,body a');");
+        js.append("for(var i=0;i<els.length;i++){try{");
+        js.append("var el=els[i];if(el.__fv7dead)continue;");
+        js.append("var s=window.getComputedStyle(el);if(!s)continue;");
+        js.append("var pos=s.position;");
+        js.append("if(pos!=='fixed'&&pos!=='absolute'&&pos!=='sticky')continue;");
+        js.append("if(s.pointerEvents==='none')continue;");
+        js.append("var r=el.getBoundingClientRect();");
+        js.append("if(!r||r.width<10||r.height<10)continue;");
+        js.append("var op=parseFloat(s.opacity||'1');if(isNaN(op))op=1;");
+        js.append("var p=el.parentElement,g=0;");
+        js.append("while(p&&g<20){var po=parseFloat(window.getComputedStyle(p).opacity||'1');");
+        js.append("if(!isNaN(po))op=op*po;if(op<0.05)break;p=p.parentElement;g++;}");
+        js.append("var invis=op<0.05;");
+        js.append("if(!invis){var f=s.filter||'';");
+        js.append("if(/opacity\\(\\s*0(\\.0+)?\\s*\\)/.test(f))invis=true;}");
+        js.append("var zi=parseInt(s.zIndex||'0',10);if(isNaN(zi))zi=0;");
+        js.append("var vw=innerWidth,vh=innerHeight;");
+        js.append("var kill=false;");
+        js.append("if(invis&&r.width>vw*0.6&&r.height>vh*0.15)kill=true;");
+        js.append("if(!kill&&(pos==='fixed'||pos==='sticky')&&r.width>vw*0.8&&r.height>vh*0.5&&zi>=999)kill=true;");
+        js.append("if(!kill&&el.tagName!=='IFRAME'&&(pos==='absolute'||pos==='fixed')&&r.width>vw*0.9&&r.height>vh*0.5){");
+        js.append("var empty=true;var cn=el.childNodes||[];");
+        js.append("for(var j=0;j<cn.length;j++){var n=cn[j];");
+        js.append("if(n&&n.nodeType===1&&n.tagName!=='SCRIPT'){empty=false;break;}}");
+        js.append("if(empty&&(el.textContent||'').trim().length>0)empty=false;");
+        js.append("var bg=s.backgroundColor||'';");
+        js.append("if(bg!=='transparent'&&bg!=='rgba(0, 0, 0, 0)')empty=false;");
+        js.append("if(empty)kill=true;}");
+        js.append("if(kill){el.__fv7dead=1;__dead(el);}");
+        js.append("}catch(e){}}}catch(e){}};");
+        js.append("var __pend=0;");
+        js.append("var __sched=function(){if(__pend)return;__pend=1;");
+        js.append("setTimeout(function(){__pend=0;__kill();},50);};");
+        js.append("try{new MutationObserver(function(){__sched();}).observe(document.documentElement,");
+        js.append("{childList:true,subtree:true,attributes:true,attributeFilter:['style','class']});}catch(e){}");
         js.append("__kill();}");
       }
       if (scOn("privacy")) {
@@ -2103,7 +2499,7 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
         js.append("{get:function(){return 4;},configurable:true});}");
         js.append("catch(e){}");
       }
-      js.append("}catch(e){}}") ;
+      js.append("}catch(e){}})()") ;
       String out = js.toString();
       if (out.length() < 60) {
         return "";
@@ -2589,170 +2985,18 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
 
   // ================= blok: mode + refresh =================
 
-  @SimpleProperty(description = "Mode update (Manual/TiapBuka/Harian/"
-      + "Mingguan/Auto).")
-  public String AdBlockUpdateMode() {
-    return updateMode;
-  }
 
-  @SimpleProperty(description = "SET hijau: mode update (Manual / TiapBuka / "
-      + "Harian / Mingguan / Auto-ikut-pembuat). Auto = hormati `! Expires:` "
-      + "tiap list, fallback Harian. Salah via ErrorOccurred.")
-  public void AdBlockUpdateMode(@Options(AdBlockUpdateMode.class) String mode) {
-    String t = mode == null ? "" : mode.trim().toLowerCase();
-    boolean known = t.equals("manual") || t.equals("tiapbuka")
-        || t.equals("tiap buka") || t.equals("setiap buka")
-        || t.equals("onopen") || t.equals("harian") || t.equals("daily")
-        || t.equals("hari") || t.equals("mingguan") || t.equals("weekly")
-        || t.equals("minggu") || t.equals("auto") || t.equals("otomatis")
-        || t.equals("ikut pembuat");
-    if (!known) {
-      Shared.err(this, "AdBlock", 0,
-          "mode tidak dikenal: " + (mode == null ? "" : mode));
-      return;
-    }
-    updateMode = normMode(mode);
-    savePrefs();
-  }
 
-  @SimpleFunction(description = "Mode update sekarang (Manual/TiapBuka/Harian/"
-      + "Mingguan/Auto). Sama isi dengan properti AdBlockUpdateMode.")
-  public String GetAdBlockUpdateMode() {
-    return updateMode;
-  }
 
-  @SimpleProperty(description = "True bila mesin AdBlock global sedang nyala. "
-      + "Default MATI — set true untuk aktif.")
-  public boolean AdBlock() {
-    return enabled;
-  }
 
-  @SimpleProperty(description = "SET hijau: nyala/mati mesin AdBlock global. "
-      + "Mati = shouldBlock selalu false (webview tidak blokir). "
-      + "Menyalakan saat data kosong = OTOMATIS unduh semua penyedia "
-      + "(semua tipe, interval Auto) di background; event Got*/AdBlockUpdated "
-      + "opsional, proteksi jalan sendiri. Pasang blok ini di bawah "
-      + "CreateWebview.")
-  public void AdBlock(boolean on) {
-    setEnabled(on);
-  }
 
-  @SimpleFunction(description = "True bila mesin AdBlock global sedang "
-      + "nyala. Sama isi dengan properti AdBlock.")
-  public boolean IsAdBlockEnabled() {
-    return enabled;
-  }
 
-  @SimpleFunction(description = "CALL: download + gabung SEMUA sumber (26 bawaan "
-      + "atau custom via SetAdBlockSources) + pisah ke 4 ember. Hasil lewat "
-      + "AdBlockUpdated(success, totalHost, totalRule, totalWhite, "
-      + "totalCosmetic, message). Progres lewat AdBlockProgressChanged "
-      + "(done, total). Satu refresh per saat; sibuk via ErrorOccurred.")
-  public void RefreshAdBlock() {
-    requestRefresh(this);
-  }
 
-  @SimpleFunction(description = "True bila ada refresh yang sedang jalan.")
-  public boolean IsAdBlockRefreshing() {
-    synchronized (lock) {
-      return refreshing;
-    }
-  }
 
-  @SimpleProperty(description = "Sumber download aktif (list URL). Bawaan = "
-      + "26 URL bila belum di-custom.")
-  public List<String> AdBlockSources() {
-    return activeSources();
-  }
 
-  @SimpleProperty(description = "SET hijau: ganti sumber download (list ATAU "
-      + "teks multi-separator \",\"/newline/\";\"). Kosong = kembali ke 26 "
-      + "bawaan. Lalu panggil RefreshAdBlock.")
-  public void AdBlockSources(Object sources) {
-    try {
-      ArrayList<String> list = toStrList(sources);
-      SharedPreferences p = adCtx.getSharedPreferences(PREFS,
-          Context.MODE_PRIVATE);
-      if (list.isEmpty()) {
-        p.edit().putString(K_CUSTOM, "").apply();
-      } else {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < list.size(); i = i + 1) {
-          if (i > 0) {
-            sb.append('\n');
-          }
-          sb.append(list.get(i));
-        }
-        p.edit().putString(K_CUSTOM, sb.toString()).apply();
-      }
-    } catch (Exception e) {
-      String m = e.getMessage();
-      Shared.err(this, "AdBlock", 0, m == null ? "sumber gagal" : m);
-    }
-  }
 
-  @SimpleFunction(description = "Sumber download aktif (list URL). Sama isi "
-      + "dengan properti AdBlockSources.")
-  public List<String> GetAdBlockSources() {
-    return activeSources();
-  }
 
-  @SimpleProperty(description = "SET: tambah 1 URL langganan filter "
-      + "(http/https) ke daftar custom (bawaan ikut tersimpan). Berlaku "
-      + "di refresh berikut. Tanpa feedback.")
-  public void AddAdBlockSource(String url) {
-    try {
-      String u = url == null ? "" : url.trim();
-      if (!u.startsWith("http://") && !u.startsWith("https://")) {
-        Shared.err(this, "AdBlock", 0, "URL harus http/https");
-        return;
-      }
-      ArrayList<String> cur = new ArrayList<String>(activeSources());
-      if (cur.contains(u)) {
-        Shared.err(this, "AdBlock", 0, "URL sudah ada");
-        return;
-      }
-      cur.add(u);
-      StringBuilder sb = new StringBuilder();
-      for (int i = 0; i < cur.size(); i = i + 1) {
-        if (i > 0) {
-          sb.append('\n');
-        }
-        sb.append(cur.get(i));
-      }
-      SharedPreferences p = adCtx.getSharedPreferences(PREFS,
-          Context.MODE_PRIVATE);
-      p.edit().putString(K_CUSTOM, sb.toString()).apply();
-    } catch (Exception e) {
-      String m = e.getMessage();
-      Shared.err(this, "AdBlock", 0, m == null ? "sumber gagal" : m);
-    }
-  }
 
-  @SimpleFunction(description = "SET: buang 1 URL dari daftar custom. "
-      + "Aturan yang sudah masuk ember tetap sampai SetClearAdBlock. "
-      + "Tanpa feedback.")
-  public void RemoveAdBlockSource(String url) {
-    try {
-      String u = url == null ? "" : url.trim();
-      ArrayList<String> cur = new ArrayList<String>(activeSources());
-      if (!cur.remove(u)) {
-        return;
-      }
-      StringBuilder sb = new StringBuilder();
-      for (int i = 0; i < cur.size(); i = i + 1) {
-        if (i > 0) {
-          sb.append('\n');
-        }
-        sb.append(cur.get(i));
-      }
-      SharedPreferences p = adCtx.getSharedPreferences(PREFS,
-          Context.MODE_PRIVATE);
-      p.edit().putString(K_CUSTOM, sb.toString()).apply();
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
 
   public static long updateIntervalMs(String m) {
     if (MODE_TIAPBUKA.equals(m)) {
@@ -2780,597 +3024,60 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
     return (h / 24L) + " hari";
   }
 
-  @SimpleFunction(description = "Refresh terakhir (ms epoch). 0 = belum "
-      + "pernah. Tersimpan permanen (tahan tutup aplikasi).")
-  public long GetAdBlockLastUpdate() {
-    synchronized (lock) {
-      return lastUpdate;
-    }
-  }
 
-  @SimpleFunction(description = "Sisa ms menuju refresh terjadwal. -1 = "
-      + "Manual/TiapBuka (tak terjadwal); 0 = jatuh tempo / belum pernah.")
-  public long GetAdBlockNextUpdateIn() {
-    synchronized (lock) {
-      if (MODE_MANUAL.equals(updateMode)
-          || MODE_TIAPBUKA.equals(updateMode)) {
-        return -1;
-      }
-      if (lastUpdate <= 0) {
-        return 0;
-      }
-      long rem = (lastUpdate + updateIntervalMs(updateMode))
-          - System.currentTimeMillis();
-      return rem < 0 ? 0 : rem;
-    }
-  }
 
-  @SimpleFunction(description = "Ringkasan jadwal update sebagai teks "
-      + "(mode, terakhir, berikutnya). Jadwal ikut tersimpan walau aplikasi "
-      + "ditutup.")
-  public String GetAdBlockUpdateInfo() {
-    synchronized (lock) {
-      StringBuilder sb = new StringBuilder();
-      sb.append("mode=").append(updateMode).append("; ");
-      if (lastUpdate <= 0) {
-        sb.append("terakhir=belum pernah; ");
-      } else {
-        sb.append("terakhir=").append(ageText(
-            System.currentTimeMillis() - lastUpdate)).append(" lalu; ");
-      }
-      if (MODE_MANUAL.equals(updateMode)) {
-        sb.append("berikutnya=-");
-      } else if (MODE_TIAPBUKA.equals(updateMode)) {
-        sb.append("berikutnya=tiap buka");
-      } else {
-        long rem = (lastUpdate + updateIntervalMs(updateMode))
-            - System.currentTimeMillis();
-        if (rem <= 0) {
-          sb.append("berikutnya=jatuh tempo");
-        } else {
-          sb.append("berikutnya=").append(ageText(rem)).append(" lagi");
-        }
-      }
-      return sb.toString();
-    }
-  }
 
-  @SimpleFunction(description = "SET: hapus SEMUA hasil (hosts/rules/whitelist/"
-      + "cosmetic + cache file). Koleksi manual tetap. Tanpa feedback.")
-  public void SetClearAdBlock() {
-    synchronized (lock) {
-      hosts.clear();
-      netRules.clear();
-      whitelist.clear();
-      cosmetics.clear();
-    }
-    try {
-      File d = cacheDir();
-      if (d != null) {
-        File[] fs = d.listFiles();
-        if (fs != null) {
-          for (int i = 0; i < fs.length; i = i + 1) {
-            try {
-              fs[i].delete();
-            } catch (Exception e) {
-              // abaikan
-            }
-          }
-        }
-      }
-    } catch (Exception e) {
-      // abaikan
-    }
-    retainManualInStores();
-    reapplyManual();
-    persistCache();
-    persistStoresIfReady();
-  }
 
   // ================= blok: hosts =================
 
-  @SimpleProperty(description = "SET: tambah host manual (list ATAU teks "
-      + "multi-separator). Blok yang normalisasi. Tanpa feedback.")
-  public void AddAdBlockHosts(Object hostsIn) {
-    ArrayList<String> list = toStrList(hostsIn);
-    synchronized (lock) {
-      for (int i = 0; i < list.size(); i = i + 1) {
-        String d = lowerHost(list.get(i));
-        if (looksDomain(d) && !hosts.contains(d)) {
-          hosts.add(d);
-        }
-      }
-    }
-    persistCache();
-  }
 
-  @SimpleFunction(description = "Semua host (URUT MASUK, duplikat dibuang). "
-      + "Kosong = belum refresh.")
-  public List<String> GetAdBlockHosts() {
-    synchronized (lock) {
-      ArrayList<String> out = new ArrayList<String>();
-      for (String h : hosts) {
-        if (!h.startsWith("@@:")) {
-          out.add(h);
-        }
-      }
-      return out;
-    }
-  }
 
-  @SimpleFunction(description = "Host sebagai 1 teks newline (langsung colok "
-      + "Sunny.AdHosts + format umum download internet).")
-  public String GetAdBlockHostsText() {
-    synchronized (lock) {
-      StringBuilder sb = new StringBuilder();
-      for (String h : hosts) {
-        if (h.startsWith("@@:")) {
-          continue;
-        }
-        if (sb.length() > 0) {
-          sb.append('\n');
-        }
-        sb.append(h);
-      }
-      return sb.toString();
-    }
-  }
 
-  @SimpleFunction(description = "Jumlah host (tanpa marker internal).")
-  public int GetAdBlockHostCount() {
-    synchronized (lock) {
-      int n = 0;
-      for (String h : hosts) {
-        if (!h.startsWith("@@:")) {
-          n = n + 1;
-        }
-      }
-      return n;
-    }
-  }
 
-  @SimpleFunction(description = "Host pada nomor urut index (1 = pertama masuk). "
-      + "Kosong bila di luar.")
-  public String GetAdBlockHostAt(int index) {
-    synchronized (lock) {
-      int i = 1;
-      for (String h : hosts) {
-        if (h.startsWith("@@:")) {
-          continue;
-        }
-        if (i == index) {
-          return h;
-        }
-        i = i + 1;
-      }
-    }
-    return "";
-  }
 
-  @SimpleFunction(description = "True bila host ini diblokir (cocok persis "
-      + "atau subdomain).")
-  public boolean IsAdBlockHost(String host) {
-    return hostBlocked(lowerHost(host == null ? "" : host));
-  }
 
   // ================= blok: rules =================
 
-  @SimpleFunction(description = "Semua network rule mentah (URUT MASUK).")
-  public List<String> GetAdBlockRules() {
-    synchronized (lock) {
-      return new ArrayList<String>(netRules);
-    }
-  }
 
-  @SimpleFunction(description = "Rules sebagai 1 teks newline (langsung colok "
-      + "Sunny.AddFilterRules).")
-  public String GetAdBlockRulesText() {
-    synchronized (lock) {
-      StringBuilder sb = new StringBuilder();
-      for (int i = 0; i < netRules.size(); i = i + 1) {
-        if (i > 0) {
-          sb.append('\n');
-        }
-        sb.append(netRules.get(i));
-      }
-      return sb.toString();
-    }
-  }
 
-  @SimpleFunction(description = "Total request yang DIBLOKIR sejak nyala.")
-  public long GetBlockedRequestsCount() {
-    synchronized (lock) {
-      return blockedCount;
-    }
-  }
 
-  @SimpleFunction(description = "Total request yang DIIZINKAN sejak nyala.")
-  public long GetAllowedRequestsCount() {
-    synchronized (lock) {
-      return allowedCount;
-    }
-  }
 
-  @SimpleFunction(description = "Ringkasan cache: hosts/rules/white/cosmetic "
-      + "+ blocked/allowed.")
-  public String GetAdBlockerStats() {
-    synchronized (lock) {
-      return "hosts=" + hosts.size() + " rules=" + netRules.size()
-          + " white=" + whitelist.size() + " cos=" + cosmetics.size()
-          + " blocked=" + blockedCount + " allowed=" + allowedCount;
-    }
-  }
 
-  @SimpleFunction(description = "Rincian cache per baris (hosts, rules, "
-      + "whitelist, cosmetic, blocked, allowed).")
-  public String GetAdBlockerDetailedStats() {
-    synchronized (lock) {
-      return "hosts: " + hosts.size() + "\n"
-          + "rules: " + netRules.size() + "\n"
-          + "whitelist: " + whitelist.size() + "\n"
-          + "cosmetic: " + cosmetics.size() + "\n"
-          + "blocked: " + blockedCount + "\n"
-          + "allowed: " + allowedCount;
-    }
-  }
 
-  @SimpleFunction(description = "Jumlah network rule.")
-  public int GetAdBlockRuleCount() {
-    synchronized (lock) {
-      return netRules.size();
-    }
-  }
 
-  @SimpleFunction(description = "Rule pada nomor urut index (1 = pertama). "
-      + "Kosong bila di luar.")
-  public String GetAdBlockRuleAt(int index) {
-    synchronized (lock) {
-      if (index >= 1 && index <= netRules.size()) {
-        return netRules.get(index - 1);
-      }
-    }
-    return "";
-  }
 
-  @SimpleFunction(description = "True bila URL ini DIBLOKIR mesin gabungan "
-      + "(whitelist dicek dulu). Ini yang dipakai webview tiap request. "
-      + "Batasan: opsi $ dipotong dari pola (tipe/domain diabaikan) + pola "
-      + "pendek dilewati (cocok sederhana, bukan ABP-penuh).")
-  public boolean IsAdBlocked(String url) {
-    return shouldBlock(url == null ? "" : url);
-  }
 
   // ================= blok: whitelist =================
 
-  @SimpleFunction(description = "Semua whitelist/exception mentah (@@...).")
-  public List<String> GetAdBlockWhitelist() {
-    synchronized (lock) {
-      return new ArrayList<String>(whitelist);
-    }
-  }
 
-  @SimpleFunction(description = "Whitelist sebagai 1 teks newline.")
-  public String GetAdBlockWhitelistText() {
-    synchronized (lock) {
-      StringBuilder sb = new StringBuilder();
-      for (int i = 0; i < whitelist.size(); i = i + 1) {
-        if (i > 0) {
-          sb.append('\n');
-        }
-        sb.append(whitelist.get(i));
-      }
-      return sb.toString();
-    }
-  }
 
-  @SimpleFunction(description = "Jumlah whitelist.")
-  public int GetAdBlockWhitelistCount() {
-    synchronized (lock) {
-      return whitelist.size();
-    }
-  }
 
-  @SimpleFunction(description = "True bila URL/host ini di-whitelist (@@).")
-  public boolean IsWhitelisted(String url) {
-    String h = hostOfUrl(url == null ? "" : url);
-    return hostWhitelisted(h);
-  }
 
   // ================= blok: langganan per-tipe (tanpa id) =================
 
-  @SimpleFunction(description = "CALL: pasang langganan Host (daftar domain " +
-      "format hosts: PeterLowe, PeterLoweNoHtml, OneHostsLite). Pilih SATU " +
-      "ATAU Semua (= ketiga sumber host ini). Interval opsional, " +
-      "kosong = Auto. Sekali set = semua webview otomatis terlindungi. " +
-      "Event GotAdBlockHost opsional (tak wajib dipasang).")
-  public void SetAdBlockHost(@Options(AdBlockProviderHost.class) String provider,
-      @Options(AdBlockInterval.class) String interval) {
-    requestTypeSet(this, "host", provider, interval);
-  }
 
-  @SimpleFunction(description = "CALL: pasang langganan Rules jaringan " +
-      "(EasyList, UBOFilters, AdGuardBase, EasyPrivacy, OISDBig, " +
-      "URLhausMalware, UBOBadware, UBOPrivacy, UBOResourceAbuse, " +
-      "AntiAdblockKiller, ABPWarningRemoval, AdGuardMobile, ABPindo, " +
-      "FanboyIndian, AdGuardTurkish, AdGuardRussian, EasyGermany). " +
-      "Pilih SATU ATAU Semua (= semua rules ini). Interval opsional, " +
-      "kosong = Auto. Event GotAdBlockRules opsional.")
-  public void SetAdBlockRules(@Options(AdBlockProviderRule.class) String provider,
-      @Options(AdBlockInterval.class) String interval) {
-    requestTypeSet(this, "rule", provider, interval);
-  }
 
-  @SimpleFunction(description = "CALL: pasang langganan Whitelist " +
-      "pengecualian @@ (UBOUnbreak, IDMFilters). Pilih SATU ATAU Semua " +
-      "(= kedua sumber white ini). Interval opsional, kosong = Auto. " +
-      "Event GotAdBlockWhite opsional.")
-  public void SetAdBlockWhite(@Options(AdBlockProviderWhite.class) String provider,
-      @Options(AdBlockInterval.class) String interval) {
-    requestTypeSet(this, "white", provider, interval);
-  }
 
-  @SimpleFunction(description = "CALL: pasang langganan Cosmetic ## " +
-      "(AdGuardAnnoyances, FanboyAnnoyance, FanboyCookie, FuckFuckAdblock). " +
-      "Pilih SATU ATAU Semua (= keempat sumber cosmetic ini). Interval " +
-      "opsional, kosong = Auto. Event GotAdBlockCosmetic opsional.")
-  public void SetAdBlockCosmetic(@Options(AdBlockProviderCosmetic.class) String provider,
-      @Options(AdBlockInterval.class) String interval) {
-    requestTypeSet(this, "cosmetic", provider, interval);
-  }
 
-  @SimpleFunction(description = "True bila data tipe ada (All = keempatnya ada).")
-  public boolean IsAdBlockAvailable(@Options(AdBlockType.class) String type) {
-    try {
-      String tp = normType(type);
-      if ("all".equals(tp)) {
-        synchronized (lock) {
-          return !hostLines.isEmpty() && !ruleLines.isEmpty()
-              && !whiteLines.isEmpty() && !cosmeticLines.isEmpty();
-        }
-      }
-      ArrayList<String> s = storeFor(tp);
-      if (s == null) {
-        return false;
-      }
-      synchronized (lock) {
-        return !s.isEmpty();
-      }
-    } catch (Exception e) {
-      return false;
-    }
-  }
 
-  @SimpleFunction(description = "True bila tipe sudah ter-update (ada + " +
-      "masih segar ikut intervalnya). All = keempatnya segar.")
-  public boolean IsAdBlockUpdated(@Options(AdBlockType.class) String type) {
-    try {
-      String tp = normType(type);
-      if ("all".equals(tp)) {
-        return typeFresh("host") && typeFresh("rule")
-            && typeFresh("white") && typeFresh("cosmetic");
-      }
-      if ("".equals(tp)) {
-        return false;
-      }
-      return typeFresh(tp);
-    } catch (Exception e) {
-      return false;
-    }
-  }
 
-  @SimpleFunction(description = "True bila tipe sedang download update. " +
-      "All = salah satu sedang jalan.")
-  public boolean IsAdBlockUpdating(@Options(AdBlockType.class) String type) {
-    try {
-      String tp = normType(type);
-      synchronized (lock) {
-        if ("all".equals(tp)) {
-          return refreshingHost || refreshingRule || refreshingWhite
-              || refreshingCosmetic;
-        }
-        if ("host".equals(tp)) {
-          return refreshingHost;
-        }
-        if ("rule".equals(tp)) {
-          return refreshingRule;
-        }
-        if ("white".equals(tp)) {
-          return refreshingWhite;
-        }
-        if ("cosmetic".equals(tp)) {
-          return refreshingCosmetic;
-        }
-        return false;
-      }
-    } catch (Exception e) {
-      return false;
-    }
-  }
 
-  @SimpleFunction(description = "Isi data tipe sebagai teks (separator " +
-      "antar baris; kosong = newline; ketik \n = newline). All = gabungan " +
-      "keempatnya.")
-  public String GetAdBlockType(@Options(AdBlockType.class) String type,
-      String separator) {
-    try {
-      String tp = normType(type);
-      String sep = separator == null ? "" : separator;
-      if (sep.length() == 0) {
-        sep = "\n";
-      }
-      sep = sep.replace("\\n", "\n");
-      if ("all".equals(tp)) {
-        return storeText("host") + sep + storeText("rule") + sep
-            + storeText("white") + sep + storeText("cosmetic");
-      }
-      if ("".equals(tp)) {
-        return "";
-      }
-      return storeText(tp);
-    } catch (Exception e) {
-      return "";
-    }
-  }
 
-  @SimpleFunction(description = "SET: tambah teks kustom ke tipe (All = " +
-      "ikut isi barisnya). Masuk koleksi, langsung aktif, tahan hapus data. " +
-      "Tanpa feedback.")
-  public void AddAdBlockString(@Options(AdBlockType.class) String type,
-      String text) {
-    try {
-      String tp = normType(type);
-      if ("".equals(tp) || text == null) {
-        return;
-      }
-      String[] lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n");
-      ArrayList<String> add = new ArrayList<String>();
-      synchronized (lock) {
-        for (int i = 0; i < lines.length; i = i + 1) {
-          String s = lines[i].trim();
-          if (!usableManualLine(s) || manual.contains(s)) {
-            continue;
-          }
-          manual.add(s);
-          if ("all".equals(tp)) {
-            routeToStore(s);
-          } else {
-            ArrayList<String> st = storeFor(tp);
-            if (st != null && !st.contains(s)) {
-              st.add(s);
-            }
-          }
-          add.add(s);
-        }
-      }
-      for (int i = 0; i < add.size(); i = i + 1) {
-        classifyLine(add.get(i));
-      }
-      if (!add.isEmpty()) {
-        persistIfReady();
-        persistStoresIfReady();
-        saveManualIfReady();
-      }
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
 
-  @SimpleFunction(description = "CALL: ganti interval tipe saat mesin " +
-      "sudah jalan. Sukses = tipe itu langsung di-refresh (tanpa duplikat); " +
-      "hasil via event AdBlockIntervalChanged. All = keempatnya.")
-  public void SetAdBlockInterval(@Options(AdBlockType.class) String type,
-      @Options(AdBlockInterval.class) String interval) {
-    try {
-      requestIntervalChange(this, type, interval);
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
 
   // ================= blok: manual (koleksi user ala Via) =================
 
-  @SimpleProperty(description = "SET: simpan 1 aturan manual (host / rule "
-      + "ABP / @@whitelist / ##cosmetic) ke koleksi + langsung aktif. Tahan "
-      + "refresh & hapus data. Tanpa feedback.")
-  public void AddManualRule(String rule) {
-    try {
-      ArrayList<String> one = new ArrayList<String>();
-      one.add(rule == null ? "" : rule);
-      addManualLines(one);
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
 
-  @SimpleProperty(description = "SET: simpan banyak aturan manual (list ATAU "
-      + "teks multi-separator) ke koleksi + langsung aktif. Tahan refresh & "
-      + "hapus data. Tanpa feedback.")
-  public void AddManualRules(Object rulesIn) {
-    try {
-      addManualLines(toStrList(rulesIn));
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
 
-  @SimpleFunction(description = "SET: buang 1 aturan dari koleksi manual (+ "
-      + "efeknya di ember bila tak dipakai langganan lain). Tanpa feedback.")
-  public void RemoveManualRule(String rule) {
-    try {
-      removeManualLine(rule == null ? "" : rule);
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
 
-  @SimpleFunction(description = "Koleksi manual mentah (URUT MASUK).")
-  public List<String> GetManualRules() {
-    synchronized (lock) {
-      return new ArrayList<String>(manual);
-    }
-  }
 
-  @SimpleFunction(description = "Koleksi manual sebagai 1 teks newline.")
-  public String GetManualRulesText() {
-    synchronized (lock) {
-      StringBuilder sb = new StringBuilder();
-      for (int i = 0; i < manual.size(); i = i + 1) {
-        if (i > 0) {
-          sb.append('\n');
-        }
-        sb.append(manual.get(i));
-      }
-      return sb.toString();
-    }
-  }
 
-  @SimpleFunction(description = "Jumlah koleksi manual.")
-  public int GetManualRuleCount() {
-    synchronized (lock) {
-      return manual.size();
-    }
-  }
 
-  @SimpleFunction(description = "SET: buang SEMUA koleksi manual (+ efeknya "
-      + "di ember). Langganan + cache tetap. Tanpa feedback.")
-  public void SetClearManualRules() {
-    try {
-      clearManualAll();
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
 
   // ================= blok: cosmetic =================
 
-  @SimpleFunction(description = "Semua cosmetic selector mentah (domain##sel). "
-      + "Dipakai webview injeksi JS saat PageLoaded.")
-  public List<String> GetAdBlockCosmetics() {
-    synchronized (lock) {
-      return new ArrayList<String>(cosmetics);
-    }
-  }
 
-  @SimpleFunction(description = "Cosmetic sebagai 1 teks newline.")
-  public String GetAdBlockCosmeticsText() {
-    synchronized (lock) {
-      StringBuilder sb = new StringBuilder();
-      for (int i = 0; i < cosmetics.size(); i = i + 1) {
-        if (i > 0) {
-          sb.append('\n');
-        }
-        sb.append(cosmetics.get(i));
-      }
-      return sb.toString();
-    }
-  }
 
-  @SimpleFunction(description = "Jumlah cosmetic selector.")
-  public int GetAdBlockCosmeticCount() {
-    synchronized (lock) {
-      return cosmetics.size();
-    }
-  }
 
   /** Cosmetic JS untuk satu host (dipanggil Tools_Webview saat PageLoaded). */
   public static String cosmeticJsFor(String url) {
@@ -3401,6 +3108,9 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
       if (sels.isEmpty()) {
         return "";
       }
+      synchronized (lock) {
+        blockedCosmeticCount = blockedCosmeticCount + sels.size();
+      }
       StringBuilder js = new StringBuilder();
       js.append("(function(){try{var s=[");
       for (int i = 0; i < sels.size(); i = i + 1) {
@@ -3424,105 +3134,18 @@ public class Tools_AdBlock extends AndroidNonvisibleComponent {
 
   // ================= blok: scriptlet =================
 
-  @SimpleFunction(description = "SET: nyala/mati satu scriptlet global (nama: "
-      + "popup, antiadblock, overlay, redirect, privacy. bebas kapital). "
-      + "popup = cegat window.open tanpa gestur; antiadblock = jinakkan "
-      + "detektor generik; overlay = sapu div fixed raksasa; redirect = "
-      + "cabut meta-refresh; privacy = acak sidik kanvas + samarkan "
-      + "navigator (ala Brave Shields). Disuntik tiap halaman mulai dimuat. "
-      + "Nama tidak dikenal via ErrorOccurred.")
-  public void SetScriptletEnabled(@Options(ScriptletName.class) String name, boolean on) {
-    if (!setScriptlet(name, on)) {
-      Shared.err(this, "AdBlock", 0,
-          "scriptlet tidak dikenal: " + (name == null ? "" : name));
-    }
-  }
 
-  @SimpleFunction(description = "True bila scriptlet ini sedang nyala "
-      + "(popup/antiadblock/overlay/redirect).")
-  public boolean IsScriptletEnabled(@Options(ScriptletName.class) String name) {
-    return isScriptletOn(name);
-  }
 
-  @SimpleFunction(description = "Daftar nama scriptlet yang tersedia "
-      + "(popup, antiadblock, overlay, redirect). URUT TETAP.")
-  public List<String> GetScriptletNames() {
-    ArrayList<String> out = new ArrayList<String>();
-    for (int i = 0; i < SCRIPTLET_NAMES.length; i = i + 1) {
-      out.add(SCRIPTLET_NAMES[i]);
-    }
-    return out;
-  }
 
   // ================= events =================
 
-  @SimpleEvent(description = "Opsional: refresh selesai (success + total "
-      + "tiap ember + message). Tak wajib dipasang; proteksi jalan sendiri.")
-  public void AdBlockUpdated(boolean success, int totalHost, int totalRule,
-      int totalWhite, int totalCosmetic, String message) {
-    Shared.fire(this, "AdBlockUpdated", Boolean.valueOf(success),
-        Integer.valueOf(totalHost), Integer.valueOf(totalRule),
-        Integer.valueOf(totalWhite), Integer.valueOf(totalCosmetic), message);
-  }
 
-  @SimpleEvent(description = "Progres refresh: done/total sumber (1-based).")
-  public void AdBlockProgressChanged(int done, int total) {
-    Shared.fire(this, "AdBlockProgressChanged",
-        Integer.valueOf(done), Integer.valueOf(total));
-  }
 
-  @SimpleEvent(description = "Opsional: host selesai dimuat (sukses + " +
-      "total + isi). Tak wajib dipasang.")
-  public void GotAdBlockHost(boolean success, int totalHost, String host) {
-    Shared.fire(this, "GotAdBlockHost", Boolean.valueOf(success),
-        Integer.valueOf(totalHost), host);
-  }
 
-  @SimpleEvent(description = "Opsional: rules selesai dimuat (sukses + " +
-      "total + isi). Tak wajib dipasang.")
-  public void GotAdBlockRules(boolean success, int totalRule, String rule) {
-    Shared.fire(this, "GotAdBlockRules", Boolean.valueOf(success),
-        Integer.valueOf(totalRule), rule);
-  }
 
-  @SimpleEvent(description = "Opsional: whitelist selesai dimuat (sukses " +
-      "+ total + isi). Tak wajib dipasang.")
-  public void GotAdBlockWhite(boolean success, int totalWhite, String white) {
-    Shared.fire(this, "GotAdBlockWhite", Boolean.valueOf(success),
-        Integer.valueOf(totalWhite), white);
-  }
 
-  @SimpleEvent(description = "Opsional: cosmetic selesai dimuat (sukses " +
-      "+ total + isi). Tak wajib dipasang.")
-  public void GotAdBlockCosmetic(boolean success, int totalCosmetic,
-      String cosmetic) {
-    Shared.fire(this, "GotAdBlockCosmetic", Boolean.valueOf(success),
-        Integer.valueOf(totalCosmetic), cosmetic);
-  }
 
-  @SimpleEvent(description = "Ganti interval selesai: sukses + tipe " +
-      "(All/Host/Rule/White/Cosmetic). Tipe itu langsung di-refresh.")
-  public void AdBlockIntervalChanged(boolean success, String type) {
-    Shared.fire(this, "AdBlockIntervalChanged", Boolean.valueOf(success),
-        type);
-  }
 
-  @SimpleEvent(description = "SATU-SATUNYA error Tools_AdBlock. component = "
-      + "nama operasi (bandingkan blok OpAdBlock). id selalu 0 (global).")
-  public void ErrorOccurred(String component, int id, String message) {
-    Shared.fire(this, "ErrorOccurred", component,
-        Integer.valueOf(id), message);
-  }
 
-  @SimpleFunction(description = "Fallback polling error terakhir (kosong bila "
-      + "belum ada). Isi operation dengan OpAdBlock.")
-  public String LastError(String operation) {
-    return Shared.lastError(operation);
-  }
 
-  @SimpleProperty(description = "Nama operasi AdBlock (untuk if di "
-      + "ErrorOccurred).", category = PropertyCategory.BEHAVIOR)
-  public String OpAdBlock() {
-    return "AdBlock";
-  }
 }

@@ -8,6 +8,9 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.service.notification.StatusBarNotification;
 import android.os.Build;
 import android.view.MotionEvent;
 import android.view.View;
@@ -24,6 +27,10 @@ import com.google.appinventor.components.annotations.SimpleFunction;
 import com.google.appinventor.components.annotations.SimpleObject;
 import com.google.appinventor.components.annotations.SimpleProperty;
 import com.google.appinventor.components.annotations.UsesPermissions;
+import com.google.appinventor.components.annotations.UsesBroadcastReceivers;
+import com.google.appinventor.components.annotations.androidmanifest.ActionElement;
+import com.google.appinventor.components.annotations.androidmanifest.IntentFilterElement;
+import com.google.appinventor.components.annotations.androidmanifest.ReceiverElement;
 import com.google.appinventor.components.common.ComponentCategory;
 import com.google.appinventor.components.runtime.AndroidNonvisibleComponent;
 import com.google.appinventor.components.runtime.AndroidViewComponent;
@@ -32,27 +39,37 @@ import com.google.appinventor.components.runtime.EventDispatcher;
 import com.google.appinventor.components.runtime.OnDestroyListener;
 import com.google.appinventor.components.runtime.PermissionResultHandler;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 @DesignerComponent(
-    version = 29,
-    description = "Tools_Sheet: bottom-sheet dialog ber-id (pakai Arrangement "
-        + "sebagai konten), toast, dan notifikasi bar status Android. Sheet: "
-        + "RegisterSheet (+SetSheetStyle) / CreateSimpleSheet -> ShowSheet / "
-        + "DismissSheet + event SheetHidden, animasi geser otomatis. Notifikasi: "
-        + "channel otomatis, butuh izin POST_NOTIFICATIONS di Android 13+ (HANYA "
-        + "notifikasi; toast/sheet TIDAK butuh izin ini; pakai "
-        + "SetNotificationPermission atau izinkan manual). Id dikelola "
-        + "CreateSheetId (notifikasi: CreateNotificationId). List id URUT "
-        + "PEMBUATAN. Konvensi awalan: Is = boolean (colok ke if), Call = async + "
-        + "hasil lewat event, Set = tanpa feedback sukses (gagal via ErrorOccurred), "
-        + "Get = nilai balik sinkron. Pilihan tetap (colok ke soket "
-        + "yang cocok).",
+    version = 1,
+    description = "Tools_Sheet V2: tiga keluarga dalam satu " +
+        "komponen. (1) Custom sheet: pengguna membuat container " +
+        "lebih dulu (mis. Tools_Layout beserta isinya), lalu " +
+        "mendaftarkannya dengan RegisterSheet dan mengaturnya " +
+        "dengan SetSheetStyle; sheet mengambil container jadi itu " +
+        "dan menampilkannya apa adanya dalam dialog. Gravity dan " +
+        "AnimationType memakai helper tetap khusus soketnya " +
+        "(GravityBottom dan kawan; SlideFromBottomAnimation dan " +
+        "kawan; bawaan slide_from_bottom), atau teks yang sama bila " +
+        "diketik langsung. Width/Height: -1 match parent, -2 wrap " +
+        "content. (2) Notifikasi NotificationCenter proper API " +
+        "26+: ChannelId adalah String; ShowNotification pada " +
+        "channel yang belum dibuat ditolak lewat ErrorOccurred. " +
+        "Gaya big_text/big_picture dan sampai 2 tombol aksi " +
+        "disimpan per ID dan berlaku pada penayangan berikutnya " +
+        "(penayangan ulang seketika bila sedang tampil). (3) Toast " +
+        "teks biasa. Id bebas dari CreateUniqueId Tools_Base.",
     category = ComponentCategory.EXTENSION,
     nonVisible = true,
     androidMinSdk = 21,
@@ -60,10 +77,17 @@ import java.util.Set;
     helpUrl = "https://github.com/VB-7/MiT-File_Manager")
 @SimpleObject(external = true)
 @UsesPermissions({"android.permission.POST_NOTIFICATIONS"})
+@UsesBroadcastReceivers(receivers = {
+    @ReceiverElement(name = "com.fv7.tools.NotificationActionReceiver",
+        exported = "false",
+        intentFilters = {
+            @IntentFilterElement(actionElements = {
+                @ActionElement(
+                    name = "com.fv7.tools.NOTIF_ACTION") }) }) })
 public class Tools_Sheet extends AndroidNonvisibleComponent
     implements OnDestroyListener {
 
-  private static final String CHANNEL_ID = "tools_sheet_channel";
+  private static final String DEFAULT_CHANNEL_ID = "tools_sheet_default";
 
   private final Activity activity;
   private final Context context;
@@ -76,16 +100,74 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
     int index;
     ViewGroup.LayoutParams lp;
     boolean silent;
+    boolean removing = false;
     int gravity;
     String animType;
     long animMs;
     boolean swipe;
+    long widthPx = -1;
+    long heightPx = -2;
+    int dimPercent = 60;
+    boolean cancelable = true;
+  }
+
+  private static final class NotifHolder {
+    String channelId = "";
+    String title = "";
+    String content = "";
+    boolean ongoing = false;
+    boolean autoCancel = true;
+    String style = "normal";
+    String bigText = "";
+    String imageSource = "";
+    ArrayList<String> actionTitles = new ArrayList<String>();
+    ArrayList<String> actionData = new ArrayList<String>();
+    boolean progress = false;
+    int percent = 0;
   }
 
   private static final Map<Integer, Sheet> sheets =
       new HashMap<Integer, Sheet>();
+  private static final ArrayList<Integer> sheetOrder =
+      new ArrayList<Integer>();
+  private static final Map<Integer, NotifHolder> notifHolders =
+      new HashMap<Integer, NotifHolder>();
   private static final Object sheetLock = new Object();
-  private static final Set<Integer> notifIds = new HashSet<Integer>();
+  private static volatile Tools_Sheet liveInstance = null;
+  private static ExecutorService notifExec = null;
+
+  public static Tools_Sheet liveInstance() {
+    return liveInstance;
+  }
+
+  private static ExecutorService notifExecutor() {
+    synchronized (sheetLock) {
+      if (notifExec == null) {
+        notifExec = Executors.newSingleThreadExecutor();
+      }
+      return notifExec;
+    }
+  }
+
+  private NotifHolder holderFor(int uniqueId) {
+    synchronized (sheetLock) {
+      NotifHolder h = notifHolders.get(Integer.valueOf(uniqueId));
+      if (h == null) {
+        h = new NotifHolder();
+        notifHolders.put(Integer.valueOf(uniqueId), h);
+      }
+      return h;
+    }
+  }
+
+  private NotificationManager mgr() {
+    try {
+      return (NotificationManager) context.getSystemService(
+          Context.NOTIFICATION_SERVICE);
+    } catch (Exception e) {
+      return null;
+    }
+  }
 
   public Tools_Sheet(ComponentContainer container) {
     super(container.$form());
@@ -98,6 +180,7 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
       // abaikan
     }
     this.density = d <= 0 ? 1.0f : d;
+    liveInstance = this;
   }
 
   private int dp(float v) {
@@ -130,135 +213,180 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
   private static void forget(int id) {
     synchronized (sheetLock) {
       sheets.remove(Integer.valueOf(id));
+      sheetOrder.remove(Integer.valueOf(id));
     }
-    Ids.setActive(Ids.SHEET, id, false);
-    Ids.unregister(Ids.SHEET, id);
   }
 
-  @SimpleFunction(description = "Daftarkan bottom-sheet ber-id dengan gaya BAKU "
-      + "(bawah, lebar penuh, dim 50, geser-bawah 250ms, bisa tutup back/luar, "
-      + "geser-tutup aktif). content = Arrangement (dipindah ke dialog saat "
-      + "tampil, dikembalikan saat tutup). Gaya cukup = langsung ShowSheet; "
-      + "mau gaya lain = SetSheetStyle dulu. Sukses tanpa event; gagal via "
-      + "ErrorOccurred.")
+  @SimpleFunction(description = "CALL: Mendaftarkan container " +
+      "yang sudah dibuat pengguna sebagai sheet UniqueId dengan " +
+      "gaya bawaan (gravity bottom, lebar match parent, tinggi " +
+      "wrap, peredupan 60%, animasi slide_from_bottom 300ms, dapat " +
+      "dibatalkan, geser-untuk-tutup aktif). Container diambil apa " +
+      "adanya — sheet tidak membuat atau menyusun isi apa pun, ia " +
+      "menampilkan container itu sendiri. UniqueId yang sudah " +
+      "terdaftar ditolak.")
   public void RegisterSheet(final int id, final AndroidViewComponent content) {
-    doRegister(id, content, 80, 0, 0, 50, "slide_bottom", 250, true, true);
+    doRegister(id, content, 80, -1, -2, 60, "slide_bottom", 300, true, true);
   }
 
-  @SimpleFunction(description = "SET: ubah gaya sheet TERDAFTAR (boleh sebelum/sesudah "
-      + "tampil; langsung kelihatan bila sedang tampil). gravity angka: 80=bawah, "
-      + "48=atas, 17=tengah, 3=kiri, 5=kanan. widthPx/heightPx <= 0 = menyesuaikan "
-      + "(lebar penuh bila gravity atas/bawah). dimPercent 0-100 (kegelapan latar). "
-      + "animationType teks: pakai blok SlideFromBottom/SlideFromTop/"
-      + "SlideFromLeft/SlideFromRight/FadeAnim/NoAnim "
-      + "(salah ketik = slide-bawah). animationDurationMs 0 = 250. "
-      + "cancelable = bisa tutup via tombol back/luar. swipeToDismiss = geser "
-      + "ke arah tutup untuk menutup. Sukses diam; id belum register via "
-      + "ErrorOccurred.")
-  public void SetSheetStyle(final int id, final int gravity, final int widthPx,
-      final int heightPx, final int dimPercent, final String animationType,
-      final int animationDurationMs, final boolean cancelable,
+  @SimpleFunction(description = "SET: Mengatur gaya sheet UniqueId. " +
+      "Gravity diisi helper tetap bottom/top/left/right/center " +
+      "(GravityBottom dan kawan, nempel setelah blok ini), atau " +
+      "teks yang sama bila diketik langsung; nilai lain = " +
+      "ErrorOccurred. WidthPx/HeightPx: px, atau -1 = match " +
+      "parent, -2 = wrap content. DimPercent: peredupan latar " +
+      "0-100. AnimationType diisi helper tetap slide_from_bottom/" +
+      "slide_from_top/slide_from_left/slide_from_right/none " +
+      "(SlideFromBottomAnimation dan kawan), atau teks yang sama; " +
+      "nilai lain = ErrorOccurred. AnimationDurationMs <= 0 = " +
+      "300 (bawaan). Cancelable=false = tombol kembali dan " +
+      "ketukan luar tidak menutup. SwipeToDismiss=true = geser " +
+      "menutup sheet.")
+  public void SetSheetStyle(final int uniqueId, String gravity,
+      long widthPx, long heightPx, long dimPercent, String animationType,
+      long animationDurationMs, final boolean cancelable,
       final boolean swipeToDismiss) {
-    final Sheet s = need(id, "Style");
+    final Sheet s = need(uniqueId, "SetSheetStyle");
     if (s == null) {
       return;
     }
-    if (gravity == 48 || gravity == 17 || gravity == 3 || gravity == 5) {
-      s.gravity = gravity;
-    } else {
-      s.gravity = 80;
+    int g = gravityOf(gravity);
+    if (g < 0) {
+      Shared.err(this, "Sheet", uniqueId,
+          "SetSheetStyle: Gravity harus bottom/top/left/right/" +
+              "center, diterima: " + (gravity == null ? "" : gravity));
+      return;
     }
-    String at = animationType == null ? "" : animationType.trim().toLowerCase();
-    if (!"slide_top".equals(at) && !"slide_left".equals(at)
-        && !"slide_right".equals(at) && !"fade".equals(at)
-        && !"none".equals(at)) {
-      at = "slide_bottom";
+    String at = animOf(animationType);
+    if (at == null) {
+      Shared.err(this, "Sheet", uniqueId,
+          "SetSheetStyle: AnimationType harus slide_from_bottom/" +
+              "slide_from_top/slide_from_left/slide_from_right/none" +
+              ", diterima: " + (animationType == null ? "" : animationType));
+      return;
     }
+    s.gravity = g;
     s.animType = at;
-    s.animMs = animationDurationMs > 0 ? animationDurationMs : 250;
+    s.animMs = animationDurationMs > 0 ? animationDurationMs : 300;
     s.swipe = swipeToDismiss;
-    final boolean fCancel = cancelable;
-    final int fW = widthPx;
-    final int fH = heightPx;
-    final int fDim = Math.max(0, Math.min(100, dimPercent));
+    s.widthPx = widthPx;
+    s.heightPx = heightPx;
+    s.dimPercent = (int) Math.max(0, Math.min(100, dimPercent));
+    s.cancelable = cancelable;
+    applyWindowStyle(s);
+  }
+
+  private static int gravityOf(String token) {
+    String t = token == null ? ""
+        : token.trim().toLowerCase(java.util.Locale.US);
+    if ("bottom".equals(t)) {
+      return 80;
+    }
+    if ("top".equals(t)) {
+      return 48;
+    }
+    if ("left".equals(t)) {
+      return 3;
+    }
+    if ("right".equals(t)) {
+      return 5;
+    }
+    if ("center".equals(t)) {
+      return 17;
+    }
+    return -1;
+  }
+
+  private static String animOf(String token) {
+    String t = token == null ? ""
+        : token.trim().toLowerCase(java.util.Locale.US);
+    if ("slide_from_bottom".equals(t)) {
+      return "slide_bottom";
+    }
+    if ("slide_from_top".equals(t)) {
+      return "slide_top";
+    }
+    if ("slide_from_left".equals(t)) {
+      return "slide_left";
+    }
+    if ("slide_from_right".equals(t)) {
+      return "slide_right";
+    }
+    if ("none".equals(t)) {
+      return "none";
+    }
+    return null;
+  }
+
+  private static int winSize(long v) {
+    if (v == -1) {
+      return WindowManager.LayoutParams.MATCH_PARENT;
+    }
+    if (v <= 0) {
+      return WindowManager.LayoutParams.WRAP_CONTENT;
+    }
+    return v > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) v;
+  }
+
+  private void applyWindowStyleNow(final Sheet s) {
     try {
-      activity.runOnUiThread(new Runnable() {
-        public void run() {
-          try {
-            Dialog d = s.dialog;
-            if (d == null) {
-              return;
-            }
-            d.setCancelable(fCancel);
-            d.setCanceledOnTouchOutside(fCancel);
-            Window w = d.getWindow();
-            if (w != null) {
-              w.setGravity(s.gravity);
-              w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-              WindowManager.LayoutParams lp = w.getAttributes();
-              lp.width = fW > 0 ? fW
-                  : WindowManager.LayoutParams.MATCH_PARENT;
-              lp.height = fH > 0 ? fH
-                  : WindowManager.LayoutParams.WRAP_CONTENT;
-              lp.dimAmount = fDim / 100.0f;
-              w.setAttributes(lp);
-            }
-          } catch (Exception e) {
-            String m = e.getMessage();
-            Shared.err(Tools_Sheet.this, "Sheet", id,
-                m == null ? "style gagal" : m);
-          }
+      Dialog d = s.dialog;
+      if (d == null) {
+        return;
+      }
+      d.setCancelable(s.cancelable);
+      d.setCanceledOnTouchOutside(s.cancelable);
+      Window w = d.getWindow();
+      if (w != null) {
+        w.setGravity(s.gravity);
+        w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        WindowManager.LayoutParams lp = w.getAttributes();
+        lp.width = winSize(s.widthPx);
+        lp.height = winSize(s.heightPx);
+        lp.dimAmount = s.dimPercent / 100.0f;
+        w.setAttributes(lp);
+        try {
+          w.setBackgroundDrawableResource(android.R.color.transparent);
+        } catch (Exception e) {
+          // abaikan
         }
-      });
+      }
     } catch (Exception e) {
       // abaikan
     }
   }
 
-  @SimpleFunction(description = "CALL: tampilkan sheet SEDERHANA dari Arrangement "
-      + "dalam 1 blok (tanpa Register dulu): gaya baku bawah + full-width + "
-      + "dim 50 + geser-bawah, id dibuat otomatis. Kembali: id sheet (tampil via "
-      + "event SheetShown; tutup via DismissSheet; -1 bila gagal).")
-  public int CreateSimpleSheet(final AndroidViewComponent content) {
-    int id = Ids.createFor(Ids.SHEET);
-    if (id < 1) {
-      Shared.err(this, "Sheet", 0, "gagal buat id");
-      return -1;
+  private void applyWindowStyle(final Sheet s) {
+    try {
+      activity.runOnUiThread(new Runnable() {
+        public void run() {
+          applyWindowStyleNow(s);
+        }
+      });
+    } catch (Exception e) {
+      applyWindowStyleNow(s);
     }
-    doRegister(id, content, 80, 0, 0, 50, "slide_bottom", 250, true, true);
-    boolean ok;
-    synchronized (sheetLock) {
-      ok = sheets.containsKey(Integer.valueOf(id));
-    }
-    if (!ok) {
-      return -1;
-    }
-    ShowSheet(id);
-    return id;
   }
 
-  /** Daftarkan sheet dengan gaya eksplisit (dipakai RegisterSheet/CreateSimpleSheet). */
+  /** Daftarkan sheet dengan gaya eksplisit (dipakai RegisterSheet). */
   private void doRegister(final int id, final AndroidViewComponent content,
-      final int gravity, final int widthPx, final int heightPx,
-      final int dimPercent, final String animationType,
-      final int animationDurationMs, final boolean cancelable,
+      final int gravity, final long widthPx, final long heightPx,
+      final long dimPercent, final String animationType,
+      final long animationDurationMs, final boolean cancelable,
       final boolean swipeToDismiss) {
     if (content == null) {
       Shared.err(this, "Sheet", id, "konten tidak valid");
       return;
     }
     if (id < 1) {
-      Shared.err(this, "Sheet", id, "id harus >= 1 (pakai CreateSheetId)");
-      return;
-    }
-    if (!Ids.register(Ids.SHEET, id)) {
-      Shared.err(this, "Sheet", id, "ID " + id + " sedang dipakai sheet lain");
+      Shared.err(this, "Sheet", id,
+          "id harus >= 1 (pakai CreateUniqueId dari Tools_Base)");
       return;
     }
     synchronized (sheetLock) {
       if (sheets.containsKey(Integer.valueOf(id))) {
-        Shared.err(this, "Sheet", id, "ID " + id + " sudah terdaftar "
-            + "(Remove dulu)");
+        Shared.err(this, "Sheet", id, "ID " + id + " sudah terdaftar " +
+            "(RemoveSheetId dulu)");
         return;
       }
     }
@@ -275,12 +403,16 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
       at = "slide_bottom";
     }
     final String fAt = at;
-    final long fMs = animationDurationMs > 0 ? animationDurationMs : 250;
+    final long fMs = animationDurationMs > 0 ? animationDurationMs : 300;
     try {
-      final View v = content.getView();
+      final View v;
+      try {
+        v = content.getView();
+      } catch (Exception e) {
+        Shared.err(this, "Sheet", id, "view konten tidak ada");
+        return;
+      }
       if (v == null) {
-        Ids.setActive(Ids.SHEET, id, false);
-        Ids.unregister(Ids.SHEET, id);
         Shared.err(this, "Sheet", id, "view konten tidak ada");
         return;
       }
@@ -291,6 +423,10 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
       s.animType = fAt;
       s.animMs = fMs;
       s.swipe = swipeToDismiss;
+      s.widthPx = widthPx;
+      s.heightPx = heightPx;
+      s.dimPercent = (int) Math.max(0, Math.min(100, dimPercent));
+      s.cancelable = cancelable;
       try {
         if (v.getParent() instanceof ViewGroup) {
           s.parent = (ViewGroup) v.getParent();
@@ -316,42 +452,27 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
           } catch (Exception e) {
             // abaikan
           }
-          if (s.silent) {
+          if (s.removing) {
+            SheetHidden(id);
+            forget(id);
+          } else if (s.silent) {
             forget(id);
           } else {
             SheetHidden(id);
           }
         }
       });
-      try {
-        Window w = d.getWindow();
-        if (w != null) {
-          w.setGravity(g);
-          int dim = Math.max(0, Math.min(100, dimPercent));
-          w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-          WindowManager.LayoutParams lp = w.getAttributes();
-          lp.width = widthPx > 0 ? widthPx
-              : WindowManager.LayoutParams.MATCH_PARENT;
-          lp.height = heightPx > 0 ? heightPx
-              : WindowManager.LayoutParams.WRAP_CONTENT;
-          lp.dimAmount = dim / 100.0f;
-          w.setAttributes(lp);
-          try {
-            w.setBackgroundDrawableResource(android.R.color.transparent);
-          } catch (Exception e) {
-            // abaikan
-          }
-        }
-      } catch (Exception e) {
-        // abaikan
-      }
+      applyWindowStyle(s);
       synchronized (sheetLock) {
+        if (sheets.containsKey(Integer.valueOf(id))) {
+          Shared.err(this, "Sheet", id, "ID " + id + " sudah terdaftar " +
+              "(RemoveSheetId dulu)");
+          return;
+        }
         sheets.put(Integer.valueOf(id), s);
+        sheetOrder.add(Integer.valueOf(id));
       }
-      Ids.setActive(Ids.SHEET, id, true);
     } catch (Exception e) {
-      Ids.setActive(Ids.SHEET, id, false);
-      Ids.unregister(Ids.SHEET, id);
       String m = e.getMessage();
       Shared.err(this, "Sheet", id,
           m == null ? "register gagal" : "register gagal: " + m);
@@ -370,17 +491,23 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
     return s;
   }
 
-  private void slideIn(final Sheet s, final View v) {
+  private void slideIn(final Sheet s, final View v, final Runnable after) {
+    final Runnable fin = after == null ? new Runnable() {
+      public void run() {
+      }
+    } : after;
     try {
       v.post(new Runnable() {
         public void run() {
           try {
             if ("none".equals(s.animType)) {
+              fin.run();
               return;
             }
             if ("fade".equals(s.animType)) {
               v.setAlpha(0.0f);
-              v.animate().alpha(1.0f).setDuration(s.animMs).start();
+              v.animate().alpha(1.0f).setDuration(s.animMs)
+                  .withEndAction(fin).start();
               return;
             }
             int w = v.getWidth();
@@ -401,14 +528,14 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
               v.setTranslationY(h);
             }
             v.animate().translationX(0).translationY(0)
-                .setDuration(s.animMs).start();
+                .setDuration(s.animMs).withEndAction(fin).start();
           } catch (Exception e) {
-            // abaikan
+            fin.run();
           }
         }
       });
     } catch (Exception e) {
-      // abaikan
+      fin.run();
     }
   }
 
@@ -513,17 +640,30 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "CALL: Tampilkan sheet ber-id (animasi geser naik "
-      + "otomatis). Hasil lewat SheetShown.")
+  @SimpleFunction(description = "CALL: Menampilkan sheet UniqueId " +
+      "sesuai gayanya. ID tak terdaftar = ErrorOccurred. Hasil " +
+      "lewat SheetShown setelah animasi masuk selesai. Sheet yang " +
+      "sudah tampil tidak ditampilkan ulang.")
   public void ShowSheet(final int id) {
-    final Sheet s = need(id, "Show");
+    final Sheet s = need(id, "ShowSheet");
     if (s == null) {
       return;
+    }
+    try {
+      if (s.dialog != null && s.dialog.isShowing()) {
+        return;
+      }
+    } catch (Exception e) {
+      // abaikan
     }
     try {
       activity.runOnUiThread(new Runnable() {
         public void run() {
           try {
+            if (s.dialog == null || s.dialog.isShowing()) {
+              return;
+            }
+            applyWindowStyleNow(s);
             if (s.content.getParent() instanceof ViewGroup) {
               ((ViewGroup) s.content.getParent()).removeView(s.content);
             }
@@ -534,9 +674,11 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
             s.dialog.setContentView(box);
             s.dialog.show();
             wireSwipe(id, s, box);
-            slideIn(s, box);
-            Ids.setActive(Ids.SHEET, id, true);
-            SheetShown(id);
+            slideIn(s, box, new Runnable() {
+              public void run() {
+                SheetShown(id);
+              }
+            });
           } catch (Exception e) {
             String m = e.getMessage();
             Shared.err(Tools_Sheet.this, "Sheet", id,
@@ -550,12 +692,12 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "CALL: Tutup sheet ber-id (animasi keluar). "
-      + "Hasil lewat SheetHidden. Dismiss = tutup TAPI registrasi tetap (bisa "
-      + "ShowSheet lagi); beda dengan RemoveSheetId (tutup + id dibuang) dan "
-      + "SetClearSheets (buang semua).")
+  @SimpleFunction(description = "SET: Menutup sheet UniqueId yang " +
+      "sedang tampil; registrasi tetap ada sehingga dapat " +
+      "ditampilkan lagi dengan ShowSheet. Sheet yang tidak sedang " +
+      "tampil: no-op senyap (tanpa SheetHidden).")
   public void DismissSheet(final int id) {
-    final Sheet s = need(id, "Dismiss");
+    final Sheet s = need(id, "DismissSheet");
     if (s == null) {
       return;
     }
@@ -564,7 +706,6 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
         public void run() {
           try {
             if (s.dialog == null || !s.dialog.isShowing()) {
-              SheetHidden(id);
               return;
             }
             View dec = null;
@@ -625,8 +766,6 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
       s = sheets.get(Integer.valueOf(id));
     }
     if (s == null) {
-      Ids.setActive(Ids.SHEET, id, false);
-      Ids.unregister(Ids.SHEET, id);
       return;
     }
     s.silent = true;
@@ -643,19 +782,40 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "Hapus sheet ber-id: tutup diam-diam (tanpa "
-      + "SheetHidden), kembalikan konten ke layout asal, lepas id. Remove = tutup "
-      + "+ id dibuang; beda dengan DismissSheet (registrasi tetap) dan "
-      + "SetClearSheets (buang semua).")
+  @SimpleFunction(description = "SET: Menutup sheet UniqueId bila " +
+      "sedang tampil (SheetHidden terpicu) lalu membatalkan " +
+      "registrasinya. Containernya dilepas dari dialog, tidak " +
+      "dihancurkan, dan dapat didaftarkan ulang. ID tak terdaftar: " +
+      "diam.")
   public void RemoveSheetId(final int id) {
+    final Sheet s;
+    synchronized (sheetLock) {
+      s = sheets.get(Integer.valueOf(id));
+    }
+    if (s == null) {
+      return;
+    }
+    s.removing = true;
+    s.silent = false;
     try {
       activity.runOnUiThread(new Runnable() {
         public void run() {
-          clearStatic(id);
+          try {
+            if (s.dialog != null && s.dialog.isShowing()) {
+              s.dialog.dismiss();
+            } else {
+              restore(s);
+              forget(id);
+            }
+          } catch (Exception e) {
+            restore(s);
+            forget(id);
+          }
         }
       });
     } catch (Exception e) {
-      clearStatic(id);
+      restore(s);
+      forget(id);
     }
   }
 
@@ -688,42 +848,374 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
 
   // ================= NOTIFIKASI =================
 
-  private void ensureChannel() {
+  @SimpleFunction(description = "CALL: Membuat channel notifikasi " +
+      "ChannelId (persisten di sistem). Soket Importance diisi " +
+      "helper tetap none/min/low/default/high yang nempel setelah " +
+      "blok ini (NotificationImportanceNone dan kawan), atau teks " +
+      "yang sama bila diketik langsung; nilai lain = " +
+      "ErrorOccurred. Channel yang sudah ada: hanya Name yang " +
+      "diperbarui (importance adalah ketetapan platform setelah " +
+      "pembuatan dan tidak dapat diubah dari blok ini).")
+  public void CreateNotificationChannel(String channelId, String name,
+      String importance) {
+    if (channelId == null || channelId.length() == 0) {
+      Shared.err(this, "Notification", 0,
+          "CreateNotificationChannel: ChannelId kosong");
+      return;
+    }
+    Integer imp = importanceOf(importance);
+    if (imp == null) {
+      Shared.err(this, "Notification", 0,
+          "CreateNotificationChannel: Importance harus none/min/" +
+              "low/default/high, diterima: " +
+              (importance == null ? "" : importance));
+      return;
+    }
+    if (Build.VERSION.SDK_INT < 26) {
+      return;
+    }
+    NotificationManager nm = mgr();
+    if (nm == null) {
+      Shared.err(this, "Notification", 0,
+          "CreateNotificationChannel: layanan notifikasi tidak ada");
+      return;
+    }
     try {
-      if (Build.VERSION.SDK_INT >= 26) {
-        NotificationManager nm = (NotificationManager) context
-            .getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null) {
-          try {
-            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-              NotificationChannel ch = new NotificationChannel(CHANNEL_ID,
-                  "Tools", NotificationManager.IMPORTANCE_DEFAULT);
-              nm.createNotificationChannel(ch);
-            }
-          } catch (Exception e) {
-            // abaikan
-          }
-        }
+      NotificationChannel existing = nm.getNotificationChannel(channelId);
+      if (existing != null) {
+        existing.setName(name == null ? channelId : name);
+        nm.createNotificationChannel(existing);
+      } else {
+        nm.createNotificationChannel(new NotificationChannel(channelId,
+            name == null ? channelId : name, imp.intValue()));
+      }
+    } catch (Exception e) {
+      String m = e.getMessage();
+      Shared.err(this, "Notification", 0,
+          m == null ? "buat channel gagal" : m);
+    }
+  }
+
+  private static Integer importanceOf(String token) {
+    String t = token == null ? ""
+        : token.trim().toLowerCase(java.util.Locale.US);
+    if ("none".equals(t)) {
+      return Integer.valueOf(NotificationManager.IMPORTANCE_NONE);
+    }
+    if ("min".equals(t)) {
+      return Integer.valueOf(NotificationManager.IMPORTANCE_MIN);
+    }
+    if ("low".equals(t)) {
+      return Integer.valueOf(NotificationManager.IMPORTANCE_LOW);
+    }
+    if ("default".equals(t)) {
+      return Integer.valueOf(NotificationManager.IMPORTANCE_DEFAULT);
+    }
+    if ("high".equals(t)) {
+      return Integer.valueOf(NotificationManager.IMPORTANCE_HIGH);
+    }
+    return null;
+  }
+
+  @SimpleProperty(description = "Helper tetap khusus soket " +
+      "Importance pada CreateNotificationChannel: nilai " +
+      "\"none\" (notifikasi channel ini tidak pernah tampil).",
+      category = PropertyCategory.BEHAVIOR)
+  public String NotificationImportanceNone() {
+    return "none";
+  }
+
+  @SimpleProperty(description = "Helper tetap khusus soket " +
+      "Importance pada CreateNotificationChannel: nilai \"min\".",
+      category = PropertyCategory.BEHAVIOR)
+  public String NotificationImportanceMin() {
+    return "min";
+  }
+
+  @SimpleProperty(description = "Helper tetap khusus soket " +
+      "Importance pada CreateNotificationChannel: nilai \"low\".",
+      category = PropertyCategory.BEHAVIOR)
+  public String NotificationImportanceLow() {
+    return "low";
+  }
+
+  @SimpleProperty(description = "Helper tetap khusus soket " +
+      "Importance pada CreateNotificationChannel: nilai " +
+      "\"default\" (bawaan).",
+      category = PropertyCategory.BEHAVIOR)
+  public String NotificationImportanceDefault() {
+    return "default";
+  }
+
+  @SimpleProperty(description = "Helper tetap khusus soket " +
+      "Importance pada CreateNotificationChannel: nilai " +
+      "\"high\" (dapat heads-up).",
+      category = PropertyCategory.BEHAVIOR)
+  public String NotificationImportanceHigh() {
+    return "high";
+  }
+
+  @SimpleFunction(description = "SET: Menghapus channel ChannelId " +
+      "dan semua notifikasinya dari sistem.")
+  public void DeleteNotificationChannel(String channelId) {
+    if (channelId == null || channelId.length() == 0) {
+      return;
+    }
+    if (Build.VERSION.SDK_INT < 26) {
+      return;
+    }
+    try {
+      NotificationManager nm = mgr();
+      if (nm != null) {
+        nm.deleteNotificationChannel(channelId);
       }
     } catch (Exception e) {
       // abaikan
     }
   }
 
+  @SimpleFunction(description = "CALL: Menayangkan notifikasi " +
+      "UniqueId pada ChannelId. Ongoing=true = tidak dapat " +
+      "digeser hilang pengguna; AutoCancel=true = hilang sendiri " +
+      "saat diketuk. ChannelId yang belum dibuat = ErrorOccurred " +
+      "dan tidak ada yang ditayangkan (Android bawaan akan " +
+      "membuangnya diam-diam; V2 menolak dengan nyaring). " +
+      "UniqueId yang sama dengan notifikasi yang sedang tampil " +
+      "mengganti isinya. Hasil lewat NotificationShown.")
+  public void ShowNotification(int uniqueId, String channelId,
+      String title, String content, boolean ongoing,
+      boolean autoCancel) {
+    if (uniqueId < 1) {
+      Shared.err(this, "Notification", uniqueId,
+          "id harus >= 1 (pakai CreateUniqueId dari Tools_Base)");
+      return;
+    }
+    String ch = channelId == null ? "" : channelId;
+    if (Build.VERSION.SDK_INT >= 26) {
+      NotificationManager nm = mgr();
+      if (nm == null || ch.length() == 0
+          || nm.getNotificationChannel(ch) == null) {
+        Shared.err(this, "Notification", uniqueId,
+            "ShowNotification: channel notifikasi belum dibuat: " + ch);
+        return;
+      }
+    }
+    NotifHolder h = holderFor(uniqueId);
+    synchronized (sheetLock) {
+      h.channelId = ch;
+      h.title = title == null ? "" : title;
+      h.content = content == null ? "" : content;
+      h.ongoing = ongoing;
+      h.autoCancel = autoCancel;
+      h.progress = false;
+    }
+    showHolder(uniqueId, true);
+  }
 
-  @SimpleFunction(description = "CALL: SET izin notifikasi (spesifik "
-      + "POST_NOTIFICATIONS, tanpa soket). Android 13+ saja; di bawah itu "
-      + "langsung GotPermission(true). Sudah granted = langsung "
-      + "GotPermission(true) tanpa dialog; belum = dialog izin (end-user yang "
-      + "mutusin) + GotPermission. permanentlyDenied=true = permanen "
-      + "(aktifkan manual di Setelan). Tanpa return.")
+  @SimpleFunction(description = "SET: Gaya pesan notifikasi " +
+      "UniqueId. Soket Style diisi helper tetap normal/big_text/" +
+      "big_picture (NotificationStyleNormal dan kawan), atau teks " +
+      "yang sama bila diketik langsung; nilai lain = " +
+      "ErrorOccurred. big_text memakai teks panjang BigText " +
+      "menggantikan Content saat diperluas, big_picture memakai " +
+      "gambar besar ImageSource (sumber universal seperti " +
+      "Tools_Image). Berlaku mulai penayangan berikutnya; bila " +
+      "notifikasi UniqueId sedang tampil, ia ditayangkan ulang " +
+      "seketika dengan gaya baru. Gaya yang tak dipakai " +
+      "mengabaikan isi soketnya.")
+  public void SetNotificationStyle(int uniqueId, String style,
+      String bigText, String imageSource) {
+    if (uniqueId < 1) {
+      Shared.err(this, "Notification", uniqueId,
+          "id harus >= 1 (pakai CreateUniqueId dari Tools_Base)");
+      return;
+    }
+    String st = style == null ? ""
+        : style.trim().toLowerCase(java.util.Locale.US);
+    if (!"normal".equals(st) && !"big_text".equals(st)
+        && !"big_picture".equals(st)) {
+      Shared.err(this, "Notification", uniqueId,
+          "SetNotificationStyle: Style harus normal/big_text/" +
+              "big_picture, diterima: " + (style == null ? "" : style));
+      return;
+    }
+    NotifHolder h = holderFor(uniqueId);
+    synchronized (sheetLock) {
+      h.style = st;
+      h.bigText = bigText == null ? "" : bigText;
+      h.imageSource = imageSource == null ? "" : imageSource;
+    }
+    if (isShowingSys(uniqueId)) {
+      showHolder(uniqueId, true);
+    }
+  }
+
+  @SimpleProperty(description = "Helper tetap khusus soket Style " +
+      "pada SetNotificationStyle: nilai \"normal\" (bawaan).",
+      category = PropertyCategory.BEHAVIOR)
+  public String NotificationStyleNormal() {
+    return "normal";
+  }
+
+  @SimpleProperty(description = "Helper tetap khusus soket Style " +
+      "pada SetNotificationStyle: nilai \"big_text\".",
+      category = PropertyCategory.BEHAVIOR)
+  public String NotificationStyleBigText() {
+    return "big_text";
+  }
+
+  @SimpleProperty(description = "Helper tetap khusus soket Style " +
+      "pada SetNotificationStyle: nilai \"big_picture\".",
+      category = PropertyCategory.BEHAVIOR)
+  public String NotificationStyleBigPicture() {
+    return "big_picture";
+  }
+
+  @SimpleFunction(description = "SET: Memasang sampai 2 tombol aksi " +
+      "(maksimum V2) pada notifikasi UniqueId — tombol bersifat " +
+      "opsional: tanpa blok ini notifikasi tampil tanpa tombol. " +
+      "Nama tombol (dan muatannya) sepenuhnya buatan pengguna " +
+      "lewat soket Titles/Data. Daftar lebih dari 2 = " +
+      "ErrorOccurred dan pemasangan aksi sebelumnya " +
+      "dipertahankan. Titles dan Data adalah list sejajar " +
+      "(jumlah sama): Titles adalah label tombol, Data adalah " +
+      "muatan teks bebas yang diterima event " +
+      "NotificationActionClicked. Ketukan tombol mana pun juga " +
+      "menutup notifikasi itu. Berlaku mulai penayangan " +
+      "berikutnya; bila sedang tampil, ditayangkan ulang seketika.")
+  public void SetNotificationActions(int uniqueId, Object titles,
+      Object data) {
+    if (uniqueId < 1) {
+      Shared.err(this, "Notification", uniqueId,
+          "id harus >= 1 (pakai CreateUniqueId dari Tools_Base)");
+      return;
+    }
+    ArrayList<String> ts = parseStringList(titles);
+    ArrayList<String> ds = parseStringList(data);
+    if (ts.size() != ds.size()) {
+      Shared.err(this, "Notification", uniqueId,
+          "SetNotificationActions: Titles dan Data harus sama " +
+              "panjang");
+      return;
+    }
+    if (ts.size() > 2) {
+      Shared.err(this, "Notification", uniqueId,
+          "SetNotificationActions: maksimal 2 tombol aksi");
+      return;
+    }
+    NotifHolder h = holderFor(uniqueId);
+    synchronized (sheetLock) {
+      h.actionTitles = ts;
+      h.actionData = ds;
+    }
+    if (isShowingSys(uniqueId)) {
+      showHolder(uniqueId, true);
+    }
+  }
+
+  @SimpleFunction(description = "CALL: Menayangkan/memperbarui " +
+      "notifikasi progres UniqueId (pengganti isi notifikasi ID " +
+      "itu, channel mengikuti ShowNotification bila pernah " +
+      "dipanggil, atau channel bawaan dari ShowNotification " +
+      "terakhir ID itu). Percent 0-100 = determinate; -1 = tak " +
+      "tentu (indeterminate berputar). Progres selalu ongoing " +
+      "sampai dibatalkan dengan SetCancelNotification atau " +
+      "diganti ShowNotification biasa.")
+  public void SetNotificationProgress(int uniqueId, long percent,
+      String title, String content) {
+    if (uniqueId < 1) {
+      Shared.err(this, "Notification", uniqueId,
+          "id harus >= 1 (pakai CreateUniqueId dari Tools_Base)");
+      return;
+    }
+    NotifHolder h = holderFor(uniqueId);
+    boolean needChannel;
+    synchronized (sheetLock) {
+      h.title = title == null ? "" : title;
+      h.content = content == null ? "" : content;
+      h.progress = true;
+      h.percent = percent < 0 ? -1
+          : (percent > 100 ? 100 : (int) percent);
+      needChannel = h.channelId == null || h.channelId.length() == 0;
+      if (needChannel) {
+        h.channelId = DEFAULT_CHANNEL_ID;
+      }
+    }
+    if (needChannel) {
+      ensureDefaultChannel();
+    }
+    showHolder(uniqueId, true);
+  }
+
+  @SimpleFunction(description = "SET: Membatalkan notifikasi " +
+      "UniqueId. ID yang tidak tampil adalah no-op senyap.")
+  public void SetCancelNotification(int uniqueId) {
+    try {
+      NotificationManager nm = mgr();
+      if (nm != null) {
+        nm.cancel(uniqueId);
+      }
+    } catch (Exception e) {
+      // abaikan
+    }
+  }
+
+  @SimpleFunction(description = "SET: Membatalkan semua notifikasi " +
+      "aktif aplikasi ini.")
+  public void SetCancelAllNotifications() {
+    try {
+      NotificationManager nm = mgr();
+      if (nm != null) {
+        nm.cancelAll();
+      }
+    } catch (Exception e) {
+      // abaikan
+    }
+  }
+
+  @SimpleFunction(description = "IS: True bila notifikasi UniqueId " +
+      "sedang aktif di sistem (termasuk yang digeser-hilang " +
+      "pengguna sudah tidak aktif).")
+  public boolean IsNotificationShowing(int uniqueId) {
+    return isShowingSys(uniqueId);
+  }
+
+  @SimpleFunction(description = "GET: ID notifikasi yang sedang " +
+      "aktif menurut sistem (bukan sekadar yang pernah " +
+      "ditayangkan).")
+  public List<Integer> GetListNotificationIds() {
+    ArrayList<Integer> out = new ArrayList<Integer>();
+    try {
+      NotificationManager nm = mgr();
+      if (nm != null && Build.VERSION.SDK_INT >= 23) {
+        StatusBarNotification[] act = nm.getActiveNotifications();
+        if (act != null) {
+          for (int i = 0; i < act.length; i = i + 1) {
+            out.add(Integer.valueOf(act[i].getId()));
+          }
+        }
+        return out;
+      }
+    } catch (Exception e) {
+      // abaikan
+    }
+    synchronized (sheetLock) {
+      out.addAll(notifHolders.keySet());
+    }
+    return out;
+  }
+
+  @SimpleFunction(description = "CALL: Meminta izin " +
+      "POST_NOTIFICATIONS (diperlukan untuk menayangkan notifikasi " +
+      "sejak Android 13). Tanpa izin, penayangan ditolak sistem; " +
+      "keadaan izin dapat ditanya kapan pun lewat " +
+      "IsNotificationPermissionGranted. Hasil lewat GotPermission.")
   public void SetNotificationPermission() {
     final String perm = "android.permission.POST_NOTIFICATIONS";
     int sdk = Build.VERSION.SDK_INT;
     if (sdk < 33) {
-      Shared.fire(this, "GotPermission", Boolean.valueOf(true), perm,
-          "tak perlu diminta di OS ini (Android 13+ saja)",
-          Boolean.valueOf(false));
+      GotPermission(true, perm, false,
+          "tidak perlu diminta pada versi Android ini");
       return;
     }
     boolean granted = false;
@@ -734,8 +1226,7 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
       granted = false;
     }
     if (granted) {
-      Shared.fire(this, "GotPermission", Boolean.valueOf(true), perm, "",
-          Boolean.valueOf(false));
+      GotPermission(true, perm, false, "");
       return;
     }
     try {
@@ -746,32 +1237,26 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
           activity.runOnUiThread(new Runnable() {
             public void run() {
               if (g) {
-                Shared.fire(Tools_Sheet.this, "GotPermission",
-                    Boolean.valueOf(true), pp, "", Boolean.valueOf(false));
+                Tools_Sheet.this.GotPermission(true, pp, false, "");
                 return;
               }
-              boolean perm2 = false;
+              boolean permDenied = false;
               try {
                 if (Build.VERSION.SDK_INT >= 23) {
-                  perm2 = !activity.shouldShowRequestPermissionRationale(pp);
+                  permDenied = !activity.shouldShowRequestPermissionRationale(pp);
                 }
               } catch (Exception e) {
-                perm2 = false;
+                permDenied = false;
               }
-              if (perm2) {
-                Shared.err(Tools_Sheet.this, "Notification", 0,
-                    "izin ditolak permanen: " + pp);
-                Shared.fire(Tools_Sheet.this, "GotPermission",
-                    Boolean.valueOf(false), pp,
-                    "izin ditolak permanen: " + pp
-                    + " - aktifkan manual di Setelan aplikasi",
-                    Boolean.valueOf(true));
+              if (permDenied) {
+                String msg = "izin ditolak permanen: " + pp;
+                Shared.err(Tools_Sheet.this, "Notification", 0, msg);
+                Tools_Sheet.this.GotPermission(false, pp, true,
+                    msg + " - aktifkan manual di Setelan aplikasi");
               } else {
-                Shared.err(Tools_Sheet.this, "Notification", 0,
-                    "izin ditolak user: " + pp);
-                Shared.fire(Tools_Sheet.this, "GotPermission",
-                    Boolean.valueOf(false), pp, "izin ditolak user: " + pp,
-                    Boolean.valueOf(false));
+                String msg = "izin ditolak user: " + pp;
+                Shared.err(Tools_Sheet.this, "Notification", 0, msg);
+                Tools_Sheet.this.GotPermission(false, pp, false, msg);
               }
             }
           });
@@ -781,270 +1266,479 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
       String m = e.getMessage();
       final String msg = m == null ? "minta izin gagal" : m;
       Shared.err(this, "Notification", 0, msg);
-      Shared.fire(this, "GotPermission", Boolean.valueOf(false), perm, msg,
-          Boolean.valueOf(false));
+      GotPermission(false, perm, false, msg);
     }
   }
 
+  @SimpleFunction(description = "IS: True bila izin notifikasi sedang " +
+      "diberikan (pada versi Android sebelum 13 selalu true).")
+  public boolean IsNotificationPermissionGranted() {
+    if (Build.VERSION.SDK_INT < 33) {
+      return true;
+    }
+    try {
+      return activity.checkSelfPermission(
+          "android.permission.POST_NOTIFICATIONS")
+          == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    } catch (Exception e) {
+      return false;
+    }
+  }
 
-  @SimpleFunction(description = "Buat id notifikasi unik baru (Number; minta ke sini, "
-      + "JANGAN angka manual — id dobel = notifikasi lama tertimpa).")
-  public int CreateNotificationId() {
-    synchronized (sheetLock) {
-      int id = 1;
-      while (notifIds.contains(Integer.valueOf(id))) {
-        id = id + 1;
-        if (id < 1) {
-          return -1;
+  private void ensureDefaultChannel() {
+    if (Build.VERSION.SDK_INT < 26) {
+      return;
+    }
+    try {
+      NotificationManager nm = mgr();
+      if (nm != null && nm.getNotificationChannel(DEFAULT_CHANNEL_ID) == null) {
+        nm.createNotificationChannel(new NotificationChannel(
+            DEFAULT_CHANNEL_ID, "Tools",
+            NotificationManager.IMPORTANCE_DEFAULT));
+      }
+    } catch (Exception e) {
+      // abaikan
+    }
+  }
+
+  private static ArrayList<String> parseStringList(Object x) {
+    ArrayList<String> out = new ArrayList<String>();
+    if (x instanceof com.google.appinventor.components.runtime.util.YailList) {
+      for (Object o : ((com.google.appinventor.components.runtime.util.YailList) x).toArray()) {
+        out.add(o == null ? "" : String.valueOf(o));
+      }
+    } else if (x instanceof List) {
+      for (Object o : (List<?>) x) {
+        out.add(o == null ? "" : String.valueOf(o));
+      }
+    } else if (x != null) {
+      out.add(String.valueOf(x));
+    }
+    return out;
+  }
+
+  private boolean isShowingSys(int uniqueId) {
+    try {
+      NotificationManager nm = mgr();
+      if (nm == null || Build.VERSION.SDK_INT < 23) {
+        return false;
+      }
+      StatusBarNotification[] act = nm.getActiveNotifications();
+      if (act == null) {
+        return false;
+      }
+      for (int i = 0; i < act.length; i = i + 1) {
+        if (act[i].getId() == uniqueId) {
+          return true;
         }
       }
-      notifIds.add(Integer.valueOf(id));
-      return id;
+    } catch (Exception e) {
+      // abaikan
     }
+    return false;
   }
 
-  @SimpleFunction(description = "CALL: tampilkan notifikasi bar status: id (minta ke "
-      + "CreateNotificationId; manual boleh tapi dobel = tertimpa), judul, isi. "
-      + "Tap notifikasi membuka aplikasi. Hanya NOTIFIKASI yang butuh izin "
-      + "POST_NOTIFICATIONS (minta dulu via SetNotificationPermission; toast/sheet tidak). Sukses menembak NotificationShown; "
-      + "gagal (mis. izin belum ada) via ErrorOccurred.")
-  public void SetNotification(final int id, final String title,
-      final String text) {
-    ensureChannel();
-    final String t = title == null ? "" : title;
-    final String x = text == null ? "" : text;
+  private void showHolder(final int id, final boolean fireEvent) {
+    final NotifHolder h;
+    synchronized (sheetLock) {
+      h = notifHolders.get(Integer.valueOf(id));
+    }
+    if (h == null) {
+      return;
+    }
     try {
-      activity.runOnUiThread(new Runnable() {
+      notifExecutor().execute(new Runnable() {
         public void run() {
           try {
-            int icon = android.R.drawable.ic_dialog_info;
-            try {
-              int appIcon = context.getApplicationInfo().icon;
-              if (appIcon != 0) {
-                icon = appIcon;
-              }
-            } catch (Exception e) {
-              // pakai bawaan
+            NotifHolder snap;
+            synchronized (sheetLock) {
+              snap = new NotifHolder();
+              snap.channelId = h.channelId;
+              snap.title = h.title;
+              snap.content = h.content;
+              snap.ongoing = h.ongoing;
+              snap.autoCancel = h.autoCancel;
+              snap.style = h.style;
+              snap.bigText = h.bigText;
+              snap.imageSource = h.imageSource;
+              snap.actionTitles = new ArrayList<String>(h.actionTitles);
+              snap.actionData = new ArrayList<String>(h.actionData);
+              snap.progress = h.progress;
+              snap.percent = h.percent;
             }
-            Notification.Builder b;
-            if (Build.VERSION.SDK_INT >= 26) {
-              b = new Notification.Builder(activity, CHANNEL_ID);
-            } else {
-              b = new Notification.Builder(activity);
+            Notification n = buildNotification(id, snap);
+            if (n == null) {
+              return;
             }
-            b.setContentTitle(t).setContentText(x).setSmallIcon(icon)
-                .setAutoCancel(true);
-            try {
-              Intent launch = context.getPackageManager()
-                  .getLaunchIntentForPackage(context.getPackageName());
-              if (launch != null) {
-                int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-                if (Build.VERSION.SDK_INT >= 23) {
-                  flags = flags | PendingIntent.FLAG_IMMUTABLE;
-                }
-                PendingIntent pi = PendingIntent.getActivity(activity, id,
-                    launch, flags);
-                b.setContentIntent(pi);
-              }
-            } catch (Exception e) {
-              // tanpa tap-action
-            }
-            NotificationManager nm = (NotificationManager) context
-                .getSystemService(Context.NOTIFICATION_SERVICE);
+            NotificationManager nm = mgr();
             if (nm == null) {
               Shared.err(Tools_Sheet.this, "Notification", id,
                   "layanan notifikasi tidak ada");
               return;
             }
-            if (Build.VERSION.SDK_INT >= 16) {
-              nm.notify(id, b.build());
-            } else {
-              nm.notify(id, b.getNotification());
+            nm.notify(id, n);
+            if (fireEvent) {
+              NotificationShown(id);
             }
-            synchronized (sheetLock) {
-              notifIds.add(Integer.valueOf(id));
-            }
-            NotificationShown(id);
           } catch (SecurityException se) {
             Shared.err(Tools_Sheet.this, "Notification", id,
                 "izin notifikasi belum diberikan");
           } catch (Exception e) {
             String m = e.getMessage();
             Shared.err(Tools_Sheet.this, "Notification", id,
-                m == null ? "notifikasi gagal" : m);
+                m == null ? "notifikasi gagal ditayangkan" : m);
           }
         }
       });
     } catch (Exception e) {
       String m = e.getMessage();
-      Shared.err(this, "Notification", id, m == null ? "notifikasi gagal" : m);
+      Shared.err(this, "Notification", id,
+          m == null ? "notifikasi gagal ditayangkan" : m);
     }
   }
 
-  @SimpleFunction(description = "SET: Hapus notifikasi ber-id.")
-  public void SetCancelNotification(int id) {
-    try {
-      NotificationManager nm = (NotificationManager) context
-          .getSystemService(Context.NOTIFICATION_SERVICE);
-      if (nm != null) {
-        nm.cancel(id);
+  private Notification buildNotification(int id, NotifHolder h) {
+    NotificationManager nm = mgr();
+    if (nm == null) {
+      Shared.err(this, "Notification", id,
+          "layanan notifikasi tidak ada");
+      return null;
+    }
+    String ch = h.channelId == null ? "" : h.channelId;
+    Notification.Builder b;
+    if (Build.VERSION.SDK_INT >= 26) {
+      if (ch.length() == 0 || nm.getNotificationChannel(ch) == null) {
+        Shared.err(this, "Notification", id,
+            "channel notifikasi belum dibuat: " + ch);
+        return null;
       }
-      synchronized (sheetLock) {
-        notifIds.remove(Integer.valueOf(id));
+      b = new Notification.Builder(activity, ch);
+    } else {
+      b = new Notification.Builder(activity);
+    }
+    int icon = android.R.drawable.ic_dialog_info;
+    try {
+      int appIcon = context.getApplicationInfo().icon;
+      if (appIcon != 0) {
+        icon = appIcon;
       }
     } catch (Exception e) {
-      // abaikan
+      // pakai bawaan
     }
-  }
-
-  @SimpleFunction(description = "SET: Hapus SEMUA notifikasi Tools_Sheet.")
-  public void SetCancelAllNotifications() {
-    try {
-      NotificationManager nm = (NotificationManager) context
-          .getSystemService(Context.NOTIFICATION_SERVICE);
-      if (nm != null) {
-        nm.cancelAll();
+    b.setSmallIcon(icon);
+    b.setContentTitle(h.title == null ? "" : h.title);
+    b.setContentText(h.content == null ? "" : h.content);
+    b.setOngoing(h.progress ? true : h.ongoing);
+    b.setAutoCancel(h.progress ? false : h.autoCancel);
+    if (h.progress) {
+      if (h.percent < 0) {
+        b.setProgress(0, 0, true);
+      } else {
+        b.setProgress(100, Math.min(100, h.percent), false);
       }
-      synchronized (sheetLock) {
-        notifIds.clear();
+    }
+    try {
+      if ("big_text".equals(h.style)) {
+        String bt = h.bigText != null && h.bigText.length() > 0
+            ? h.bigText : h.content;
+        b.setStyle(new Notification.BigTextStyle()
+            .bigText(bt == null ? "" : bt));
+      } else if ("big_picture".equals(h.style)) {
+        Bitmap bmp = loadBitmap(h.imageSource);
+        if (bmp != null) {
+          b.setStyle(new Notification.BigPictureStyle().bigPicture(bmp));
+        }
       }
     } catch (Exception e) {
-      // abaikan
+      // gaya gagal: tampil normal
+    }
+    try {
+      for (int i = 0; i < h.actionTitles.size(); i = i + 1) {
+        Intent ai = new Intent(NotificationActionReceiver.ACTION);
+        ai.setPackage(context.getPackageName());
+        ai.putExtra(NotificationActionReceiver.EXTRA_UID, id);
+        ai.putExtra(NotificationActionReceiver.EXTRA_INDEX, i + 1);
+        ai.putExtra(NotificationActionReceiver.EXTRA_TITLE,
+            h.actionTitles.get(i));
+        ai.putExtra(NotificationActionReceiver.EXTRA_DATA,
+            i < h.actionData.size() ? h.actionData.get(i) : "");
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 23) {
+          flags = flags | PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent pi = PendingIntent.getBroadcast(activity,
+            id * 10 + i, ai, flags);
+        b.addAction(new Notification.Action.Builder(icon,
+            h.actionTitles.get(i), pi).build());
+      }
+    } catch (Exception e) {
+      // aksi gagal sebagian: tampil tanpa aksi tambahan
+    }
+    try {
+      Intent launch = context.getPackageManager()
+          .getLaunchIntentForPackage(context.getPackageName());
+      if (launch != null) {
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 23) {
+          flags = flags | PendingIntent.FLAG_IMMUTABLE;
+        }
+        b.setContentIntent(PendingIntent.getActivity(activity, id,
+            launch, flags));
+      }
+    } catch (Exception e) {
+      // tanpa tap-action utama
+    }
+    return b.build();
+  }
+
+  private Bitmap loadBitmap(String source) {
+    try {
+      if (source == null || source.trim().length() == 0) {
+        return null;
+      }
+      String src = source.trim();
+      if (src.startsWith("file://")) {
+        src = src.substring(7);
+      }
+      byte[] data = null;
+      if (Shared.isRemotePath(src)) {
+        HttpURLConnection c = (HttpURLConnection) new URL(src)
+            .openConnection();
+        c.setConnectTimeout(10000);
+        c.setReadTimeout(15000);
+        InputStream in = c.getInputStream();
+        try {
+          data = Shared.readAll(in);
+        } finally {
+          try {
+            in.close();
+          } catch (Exception e) {
+            // abaikan
+          }
+        }
+        c.disconnect();
+      } else if (Shared.isAssetPath(src)) {
+        File f = Shared.assetToCache(context, src);
+        if (f != null && f.exists()) {
+          data = readFileQuiet(f);
+        }
+      } else if (Shared.isAbsoluteDevicePath(src)) {
+        data = readFileQuiet(new File(src));
+      } else {
+        try {
+          data = android.util.Base64.decode(
+              src.replaceAll("\\s", ""), android.util.Base64.DEFAULT);
+        } catch (Exception e) {
+          data = null;
+        }
+      }
+      if (data == null || data.length == 0) {
+        return null;
+      }
+      BitmapFactory.Options o = new BitmapFactory.Options();
+      o.inJustDecodeBounds = true;
+      BitmapFactory.decodeByteArray(data, 0, data.length, o);
+      int sample = 1;
+      while (o.outWidth / (sample * 2) >= 1024
+          && o.outHeight / (sample * 2) >= 1024) {
+        sample = sample * 2;
+      }
+      o.inJustDecodeBounds = false;
+      o.inSampleSize = sample;
+      return BitmapFactory.decodeByteArray(data, 0, data.length, o);
+    } catch (Exception e) {
+      return null;
     }
   }
 
-  @SimpleProperty(description = "Tipe animasi: geser dari bawah.",
-      category = PropertyCategory.BEHAVIOR)
-  public String SlideFromBottom() {
-    return "slide_bottom";
+  private static byte[] readFileQuiet(File f) {
+    InputStream in = null;
+    try {
+      in = new FileInputStream(f);
+      return Shared.readAll(in);
+    } catch (Exception e) {
+      return null;
+    } finally {
+      if (in != null) {
+        try {
+          in.close();
+        } catch (Exception e) {
+          // abaikan
+        }
+      }
+    }
   }
 
-  @SimpleProperty(description = "Tipe animasi: geser dari atas.",
+  @SimpleProperty(description = "Helper tetap khusus soket Gravity " +
+      "pada SetSheetStyle: nilai \"bottom\" (bawaan).",
       category = PropertyCategory.BEHAVIOR)
-  public String SlideFromTop() {
-    return "slide_top";
+  public String GravityBottom() {
+    return "bottom";
   }
 
-  @SimpleProperty(description = "Tipe animasi: geser dari kiri.",
+  @SimpleProperty(description = "Helper tetap khusus soket Gravity " +
+      "pada SetSheetStyle: nilai \"top\".",
       category = PropertyCategory.BEHAVIOR)
-  public String SlideFromLeft() {
-    return "slide_left";
+  public String GravityTop() {
+    return "top";
   }
 
-  @SimpleProperty(description = "Tipe animasi: geser dari kanan.",
+  @SimpleProperty(description = "Helper tetap khusus soket Gravity " +
+      "pada SetSheetStyle: nilai \"left\".",
       category = PropertyCategory.BEHAVIOR)
-  public String SlideFromRight() {
-    return "slide_right";
+  public String GravityLeft() {
+    return "left";
   }
 
-  @SimpleProperty(description = "Tipe animasi: fade.",
+  @SimpleProperty(description = "Helper tetap khusus soket Gravity " +
+      "pada SetSheetStyle: nilai \"right\".",
       category = PropertyCategory.BEHAVIOR)
-  public String FadeAnim() {
-    return "fade";
+  public String GravityRight() {
+    return "right";
   }
 
-  @SimpleProperty(description = "Tipe animasi: tanpa animasi.",
+  @SimpleProperty(description = "Helper tetap khusus soket Gravity " +
+      "pada SetSheetStyle: nilai \"center\".",
       category = PropertyCategory.BEHAVIOR)
-  public String NoAnim() {
+  public String GravityCenter() {
+    return "center";
+  }
+
+  @SimpleProperty(description = "Helper tetap khusus soket " +
+      "AnimationType pada SetSheetStyle: nilai " +
+      "\"slide_from_bottom\" (bawaan).",
+      category = PropertyCategory.BEHAVIOR)
+  public String SlideFromBottomAnimation() {
+    return "slide_from_bottom";
+  }
+
+  @SimpleProperty(description = "Helper tetap khusus soket " +
+      "AnimationType pada SetSheetStyle: nilai " +
+      "\"slide_from_top\".",
+      category = PropertyCategory.BEHAVIOR)
+  public String SlideFromTopAnimation() {
+    return "slide_from_top";
+  }
+
+  @SimpleProperty(description = "Helper tetap khusus soket " +
+      "AnimationType pada SetSheetStyle: nilai " +
+      "\"slide_from_left\".",
+      category = PropertyCategory.BEHAVIOR)
+  public String SlideFromLeftAnimation() {
+    return "slide_from_left";
+  }
+
+  @SimpleProperty(description = "Helper tetap khusus soket " +
+      "AnimationType pada SetSheetStyle: nilai " +
+      "\"slide_from_right\".",
+      category = PropertyCategory.BEHAVIOR)
+  public String SlideFromRightAnimation() {
+    return "slide_from_right";
+  }
+
+  @SimpleProperty(description = "Helper tetap khusus soket " +
+      "AnimationType pada SetSheetStyle: nilai \"none\" " +
+      "(tampil/tutup tanpa animasi).",
+      category = PropertyCategory.BEHAVIOR)
+  public String NoAnimation() {
     return "none";
   }
 
   // ================= ID =================
 
-  @SimpleFunction(description = "Buat id sheet unik baru (Number, siap pakai "
-      + "ke RegisterSheet). 90% kasus cukup 2 blok id: CreateSheetId + RemoveSheetId.")
-  public int CreateSheetId() {
-    int id = Ids.createFor(Ids.SHEET);
-    if (id < 1) {
-      Shared.err(this, "Sheet", 0, "gagal buat id");
-    }
-    return id;
-  }
-
-  @SimpleFunction(description = "Tinggi jendela sheet ber-id (pixel; -2 = isi penuh, "
-      + "-1 = otomatis/belum tampil). -1 juga bila sheet tidak ada (ragu? cek "
-      + "IsSheetIdActive dulu). Isinya = "
-      + "Arrangement yang kamu daftarkan (pegang referensinya di variabel; "
-      + "tidak ada blok pengambil karena komponen MIT tidak bisa dibungkus "
-      + "jadi nilai). Pasangan SetSheetStyle.")
-  public int GetSheetHeight(int id) {
-    try {
-      Sheet s;
-      synchronized (sheetLock) {
-        s = sheets.get(Integer.valueOf(id));
-      }
-      if (s == null || s.dialog == null) {
-        return -1;
-      }
-      Window w = s.dialog.getWindow();
-      if (w == null) {
-        return -1;
-      }
-      return w.getAttributes().height;
-    } catch (Exception e) {
-      return -1;
+  @SimpleFunction(description = "GET: Semua ID sheet yang terdaftar.")
+  public List<Integer> GetListSheetIds() {
+    synchronized (sheetLock) {
+      return new ArrayList<Integer>(sheetOrder);
     }
   }
 
-  @SimpleFunction(description = "Semua id sheet yang pernah dibuat (URUT PEMBUATAN, "
-      + "index 1 = pertama dibuat). Termasuk yang tidak aktif dan yang sedang "
-      + "tidak tampil; beda dengan GetActiveSheetIds yang HANYA aktif.")
-  public List<Integer> GetSheetIds() {
-    return Ids.idsOf(Ids.SHEET);
-  }
-
-  @SimpleFunction(description = "Id sheet yang terdaftar (URUT PEMBUATAN). "
-      + "Termasuk yang sedang tidak tampil; kecuali yang sudah di-Remove. "
-      + "Periksa 1 id via IsSheetIdActive.")
-  public List<Integer> GetActiveSheetIds() {
-    return Ids.activeIdsOf(Ids.SHEET);
-  }
-
-  @SimpleFunction(description = "Id sheet terakhir dibuat. -1 bila kosong.")
-  public int CurrentSheetId() {
-    return Ids.currentOf(Ids.SHEET);
-  }
-
-  @SimpleFunction(description = "Id index 1 = PERTAMA DIBUAT. -1 bila kosong.")
+  @SimpleFunction(description = "GET: ID sheet pertama; -1 bila belum " +
+      "ada yang terdaftar.")
   public int GetFirstSheetId() {
-    return Ids.firstOf(Ids.SHEET);
+    synchronized (sheetLock) {
+      return sheetOrder.isEmpty() ? -1 : sheetOrder.get(0).intValue();
+    }
   }
 
-  @SimpleFunction(description = "Id TERAKHIR DIBUAT. -1 bila kosong.")
-  public int GetLastSheetId() {
-    return Ids.lastOf(Ids.SHEET);
+  @SimpleFunction(description = "GET: ID sheet yang terakhir " +
+      "didaftarkan dan masih terdaftar; -1 bila tidak ada.")
+  public int GetCurrentActiveSheetId() {
+    synchronized (sheetLock) {
+      return sheetOrder.isEmpty() ? -1
+          : sheetOrder.get(sheetOrder.size() - 1).intValue();
+    }
   }
 
-  @SimpleFunction(description = "Id yang dibuat TEPAT SEBELUM id ini. "
-      + "-1 bila tidak ada.")
-  public int GetPreviousSheetId(int id) {
-    return Ids.previousOf(Ids.SHEET, id);
+  @SimpleFunction(description = "GET: ID sheet sebelum UniqueId dalam " +
+      "urutan registrasi; -1 bila pertama atau tak terdaftar.")
+  public int GetPreviousSheetId(int uniqueId) {
+    synchronized (sheetLock) {
+      int idx = sheetOrder.indexOf(Integer.valueOf(uniqueId));
+      return idx > 0 ? sheetOrder.get(idx - 1).intValue() : -1;
+    }
   }
 
-  @SimpleFunction(description = "True bila id sheet ini masih terdaftar. Kontras: "
-      + "baru Register tapi belum Show -> Active=true, Showing=false.")
-  public boolean IsSheetIdActive(int id) {
-    return Ids.isActive(Ids.SHEET, id);
+  @SimpleFunction(description = "IS: True bila UniqueId adalah sheet " +
+      "yang masih terdaftar (tampil atau tidak).")
+  public boolean IsSheetIdActive(int uniqueId) {
+    synchronized (sheetLock) {
+      return sheets.containsKey(Integer.valueOf(uniqueId));
+    }
   }
 
-  @SimpleFunction(description = "SET: Hapus SEMUA sheet Tools_Sheet (tutup "
-      + "diam-diam, konten dikembalikan, id dilepas). Clear = buang semua; beda "
-      + "dengan DismissSheet (registrasi tetap) dan RemoveSheetId (satu id).")
+  @SimpleFunction(description = "SET: Menutup semua sheet yang tampil " +
+      "dan membatalkan seluruh registrasi sheet. Sheet yang tampil " +
+      "menembak SheetHidden.")
   public void SetClearSheets() {
     ArrayList<Integer> all;
     synchronized (sheetLock) {
-      all = new ArrayList<Integer>(sheets.keySet());
+      all = new ArrayList<Integer>(sheetOrder);
     }
     for (int i = 0; i < all.size(); i = i + 1) {
       RemoveSheetId(all.get(i).intValue());
     }
   }
 
+  @SimpleFunction(description = "GET: Tinggi sheet UniqueId. Saat " +
+      "tampil: tinggi terukur dalam px. Saat tidak tampil: nilai " +
+      "konfigurasi HeightPx apa adanya (-1/-2/piksel). ID tak " +
+      "dikenal = 0.")
+  public int GetSheetHeight(int id) {
+    Sheet s;
+    synchronized (sheetLock) {
+      s = sheets.get(Integer.valueOf(id));
+    }
+    if (s == null) {
+      return 0;
+    }
+    try {
+      if (s.dialog != null && s.dialog.isShowing()) {
+        try {
+          View dec = s.dialog.getWindow() == null ? null
+              : s.dialog.getWindow().getDecorView();
+          if (dec != null && dec.getHeight() > 0) {
+            return dec.getHeight();
+          }
+        } catch (Exception e) {
+          // abaikan
+        }
+        if (s.content != null && s.content.getHeight() > 0) {
+          return s.content.getHeight();
+        }
+      }
+    } catch (Exception e) {
+      // abaikan
+    }
+    long h = s.heightPx;
+    return h > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) h;
+  }
+
   @SimpleFunction(description = "Fallback polling untuk event ErrorOccurred: "
       + "pesan error terakhir operasi ini (colok OpSheet/OpToast/OpNotification; "
       + "kosong bila belum ada).")
   public String LastError(String operation) {
-    return Shared.lastError(operation);
+    return Shared.lastError(operation == null ? "" : operation);
   }
 
   /** Tutup diam-diam semua sheet yang kontennya ada di bawah root. */
@@ -1105,45 +1799,68 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
 
   // ================= EVENTS =================
 
-  @SimpleEvent(description = "Sheet ber-id tertutup (back/luar/Dismiss): id. "
-      + "Registrasi tetap, tampilkan lagi via ShowSheet.")
+  @SimpleEvent(description = "Sheet tertutup dengan cara apa pun " +
+      "(DismissSheet, ketukan luar bila cancelable, geser bila " +
+      "swipe aktif, atau RemoveSheetId/SetClearSheets): ID. " +
+      "Registrasi tetap ada kecuali lewat RemoveSheetId/" +
+      "SetClearSheets.")
   public void SheetHidden(int id) {
     Shared.fire(this, "SheetHidden", Integer.valueOf(id));
   }
 
-  @SimpleEvent(description = "Sheet ber-id tampil (hasil ShowSheet/CreateSimpleSheet): id.")
+  @SimpleEvent(description = "Sheet selesai tampil (animasi masuk " +
+      "selesai): ID.")
   public void SheetShown(int id) {
     Shared.fire(this, "SheetShown", Integer.valueOf(id));
   }
 
-  @SimpleEvent(description = "Toast tampil (hasil ShowToast).")
+  @SimpleEvent(description = "Toast telah diminta tampil oleh " +
+      "ShowToast.")
   public void ToastShown() {
     Shared.fire(this, "ToastShown");
   }
 
-  @SimpleEvent(description = "Notifikasi tampil (hasil SetNotification): id.")
+  @SimpleEvent(description = "Notifikasi UniqueId telah " +
+      "ditayangkan (termasuk penayangan ulang isi).")
   public void NotificationShown(int id) {
     Shared.fire(this, "NotificationShown", Integer.valueOf(id));
   }
 
-  @SimpleEvent(description = "Hasil SetNotificationPermission Sheet (HANYA "
-      + "izin notifikasi Sheet - tidak menembak untuk izin tools lain): success "
-      + "+ izin + pesan + permanentlyDenied. success=true = beres (lanjut). "
-      + "false + permanentlyDenied=false = user menolak (boleh tanya lagi). "
-      + "false + true = permanen (aktifkan manual di Setelan).")
-  public void GotPermission(boolean success, String permission,
-      String message, boolean permanentlyDenied) {
-    Shared.fire(this, "GotPermission", Boolean.valueOf(success), permission,
-        message, Boolean.valueOf(permanentlyDenied));
+  @SimpleEvent(description = "Tombol aksi ke-Index (1-based) pada " +
+      "notifikasi UniqueId diketuk: ID + indeks + label tombol + " +
+      "muatan Data pasangannya. Ketukan tombol juga menutup " +
+      "notifikasi itu.")
+  public void NotificationActionClicked(int uniqueId, int index,
+      String title, String data) {
+    Shared.fire(this, "NotificationActionClicked",
+        Integer.valueOf(uniqueId), Integer.valueOf(index),
+        title == null ? "" : title, data == null ? "" : data);
   }
 
-  @SimpleEvent(description = "SATU-SATUNYA error Tools_Sheet (Sheet, Toast, "
-      + "Notification). component = nama operasi (bandingkan dengan blok "
-      + "OpSheet/OpToast/OpNotification; cth: if component = OpToast berarti "
-      + "error toast). id = id terkait (0 bila umum: toast/id-pool).")
-  public void ErrorOccurred(String component, int id, String message) {
+  void fireNotificationAction(int uniqueId, int index, String title,
+      String data) {
+    NotificationActionClicked(uniqueId, index, title, data);
+  }
+
+  @SimpleEvent(description = "Jawaban permintaan izin " +
+      "(permission-result). Success=true hanya bila diizinkan.")
+  public void GotPermission(boolean success, String permission,
+      boolean permanentlyDenied, String message) {
+    Shared.fire(this, "GotPermission", Boolean.valueOf(success),
+        permission == null ? "" : permission,
+        Boolean.valueOf(permanentlyDenied),
+        message == null ? "" : message);
+  }
+
+  @SimpleEvent(description = "SATU-SATUNYA error Tools_Sheet. " +
+      "Component = OpSheet/OpNotification/OpToast untuk if. " +
+      "UniqueId = ID terkait bila ada, 0 bila global (toast, izin, " +
+      "channel). Pasangan get: LastError.")
+  public void ErrorOccurred(String component, int uniqueId,
+      String message) {
     Shared.fire(this, "ErrorOccurred",
-        component, Integer.valueOf(id), message);
+        component == null ? "" : component, Integer.valueOf(uniqueId),
+        message == null ? "" : message);
   }
 
   // ================= OP =================
@@ -1172,6 +1889,9 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
   // ================= destroy =================
 
   public void onDestroy() {
+    if (liveInstance == this) {
+      liveInstance = null;
+    }
     try {
       ArrayList<Integer> all;
       synchronized (sheetLock) {

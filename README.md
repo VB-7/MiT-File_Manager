@@ -76,6 +76,10 @@ Buat id unik via `Tools_Base.CreateUniqueId` atau `CreateDownloadId`/`CreateImag
 Operasi file otomatis meminta izin sebelum jalan (sudah granted = lanjut tanpa dialog). Android 11+ (API 30+): tulis storage bersama butuh **Akses semua file** — blok `OpenAllFilesAccessSettings` membuka layarnya, cek via `IsAllFilesAccessGranted`. Izin lain (kamera, mikrofon, notifikasi, media, lokasi) dicek/diminta via `IsPermissionGranted` / `CallEnsurePermission` / `CallEnsureStoragePermission`, atau colok Helper `Permission...` (tanpa ketik string). Hasil izin lewat event `GotPermission(success, permission, message)`.
 
 ## Riwayat versi
+### V2 — 2026-12-18 (v40)
+
+Lembaran baru: 18 komponen, semua mulai versi 1 (`GetToolsVersion` = 1). Breaking: Tools_Core menjadi Tools_Dynamic; Tools_PdfView digabung ke Tools_Pdf; Tools_AdBlock keluar dari palet (blok manual kini `AddManualAdBlock` di Tools_Webview); komponen baru Tools_Dynamic, Tools_Chart, Tools_Data, Tools_List, Tools_Net. Catatan lengkap: blok `GetWhatsNew`. Proyek V1 wajib memasang ulang blok yang berganti komponen/nama.
+
 
 - **v34** — sinkron kode dengan klaim v32/v33 + perubahan baru. `Call*` mendarat di kode untuk 9 tool (Audio v25, Compress v23, Core v23, Image v26, Layout v24, Sheet v25, Style v25, Task v25, Video v25). Base v27→v28: blok waktu baru `GetTimeUnits`/`ConvertTime`/`GetSystemTime` + helper merah baru `TimeUnit` (alias Indonesia/Inggris/singkat, tak dikenal = -1). File v28→v29: event `GotFileSize` 6-param (`success` pertama + `message` terakhir). Webview v10→v11: `RequestSslCertificate` ganti `GetSslCertificate`, long-click async, guard tolak error SSL ke-2, deskripsi `GotCertificate`/`FileAccess`. AdBlock v11→v12: `refreshType` LinkedHashSet, `matchRule` potong-`# Fv7 Tools Manager
 

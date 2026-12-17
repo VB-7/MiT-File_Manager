@@ -34,12 +34,15 @@ import java.util.Map;
 import java.util.HashMap;
 
 @DesignerComponent(
-    version = 30,
-    description = "Tools_Downloader: unduh paralel ber-id (pause/resume/cancel per id, "
-        + "Started/ProgressChanged/Finished) + unduh batch list URL. Id dikelola "
-        + "CreateDownloadId (atau CreateUniqueId Tools_Base). List id URUT PEMBUATAN "
-        + "(index 1 = pertama dibuat). Konvensi awalan: Is = cek boolean; Call = async "
-        + "+ hasil lewat event; Set = langsung tanpa feedback; Get = nilai balik sinkron.",
+    version = 1,
+    description = "Tools_Downloader V2: unduh satu URL ber-ID (http(s) dengan "
+        + "resume Range, data:URL, content:URI, file:/path lokal disalin; "
+        + "torrent magnet/.torrent otomatis) ke folder dengan verifikasi hash "
+        + "opsional (ExpectedHash), pause/lanjutkan/batal/ulangi per ID, "
+        + "polling status/progres/hasil, dan tebak nama file. ID dikelola "
+        + "CreateUniqueIdDownload; hasil lewat DownloadStarted/"
+        + "DownloadProgressChanged/DownloadFinished. Kegagalan lewat "
+        + "ErrorOccurred + LastError(OpDownload).",
     category = ComponentCategory.EXTENSION,
     nonVisible = true,
     androidMinSdk = 21,
@@ -93,6 +96,32 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
   }
 
   private static final Map<Integer, DlInfo> infos = new HashMap<Integer, DlInfo>();
+  private static final java.util.List<Integer> heldIds =
+      new java.util.ArrayList<Integer>();
+  private static int lastTouchedId = -1;
+  private static final Map<Integer, String> expectedHashById =
+      new HashMap<Integer, String>();
+
+  private static void removeHeld(int id) {
+    synchronized (lock) {
+      heldIds.remove(Integer.valueOf(id));
+      expectedHashById.remove(Integer.valueOf(id));
+      if (lastTouchedId == id) {
+        lastTouchedId = -1;
+      }
+    }
+  }
+
+  private int curIdDl() {
+    synchronized (lock) {
+      if (lastTouchedId >= 1
+          && heldIds.contains(Integer.valueOf(lastTouchedId))) {
+        return lastTouchedId;
+      }
+      return heldIds.isEmpty() ? -1
+          : heldIds.get(heldIds.size() - 1).intValue();
+    }
+  }
 
   /** Throttle progres torrent per id (pola sama seperti unduh http). */
   private static final Map<Integer, Integer> torrentPct = new HashMap<Integer, Integer>();
@@ -133,11 +162,12 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
       + "relatif (Download/ = aman tanpa izin khusus); folder di luar itu butuh izin "
       + "MANAGE_EXTERNAL_STORAGE. Contoh aman: Download/. URUTAN: id DULU, "
       + "lalu url, fileName, folder (SAMA dengan blok ber-id lain: id selalu "
-      + "soket pertama). id dari CreateDownloadId atau "
+      + "soket pertama). id dari CreateUniqueIdDownload atau "
       + "CreateUniqueId Tools_Base. Hasil lewat DownloadStarted/ProgressChanged/Finished "
       + "(bawa id). Gagal mulai (URL/id/folder salah) = Finished(success=false) + "
       + "ErrorOccurred.")
-  public void Download(int id, String url, String fileName, String folder) {
+  public void Download(int id, String url, String fileName, String folder,
+      String expectedHash) {
     String u = Shared.clean(url);
     if (u.length() == 0) {
       Shared.err(this, "Download", id, "URL kosong");
@@ -145,11 +175,19 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
       return;
     }
     if (id < 1) {
-      Shared.err(this, "Download", id, "id harus >= 1 (pakai CreateDownloadId)");
+      Shared.err(this, "Download", id, "id harus >= 1 (pakai CreateUniqueIdDownload)");
       failDownloadStart(id, "id harus >= 1");
       return;
     }
-    if (!Ids.register(Ids.DOWNLOAD, id)) {
+    boolean dupHeld = false;
+    synchronized (lock) {
+      if (heldIds.contains(Integer.valueOf(id))) {
+        dupHeld = true;
+      } else {
+        heldIds.add(Integer.valueOf(id));
+      }
+    }
+    if (dupHeld) {
       Shared.err(this, "Download", id, "ID " + id + " sedang dipakai operasi lain");
       failDownloadStart(id, "ID sedang dipakai");
       return;
@@ -164,7 +202,7 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
     }
     File dir = Shared.resolveRooted(folder);
     if (dir == null) {
-      Ids.unregister(Ids.DOWNLOAD, id);
+      removeHeld(id);
       Shared.err(this, "Download", id, "tidak bisa unduh ke Asset");
       failDownloadStart(id, "tidak bisa unduh ke Asset");
       return;
@@ -174,7 +212,7 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
         dir.mkdirs();
       }
     } catch (Exception e) {
-      Ids.unregister(Ids.DOWNLOAD, id);
+      removeHeld(id);
       Shared.err(this, "Download", id, "folder tujuan tidak bisa dibuat");
       failDownloadStart(id, "folder tujuan tidak bisa dibuat");
       return;
@@ -187,7 +225,15 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
     synchronized (lock) {
       downloads.put(Integer.valueOf(id), op);
     }
-    Ids.setActive(Ids.DOWNLOAD, id, true);
+    synchronized (lock) {
+      lastTouchedId = id;
+      String eh = Shared.clean(expectedHash);
+      if (eh.length() == 0) {
+        expectedHashById.remove(Integer.valueOf(id));
+      } else {
+        expectedHashById.put(Integer.valueOf(id), eh);
+      }
+    }
     DlInfo ni = infoOf(id);
     ni.status = "jalan";
     ni.attempts = ni.attempts + 1;
@@ -229,7 +275,7 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
     try {
       form.runOnUiThread(new Runnable() {
         public void run() {
-          DownloadFinished(fId, false, "", "", msg);
+          DownloadFinished(false, fId, "", "", msg);
         }
       });
     } catch (Exception e) {
@@ -978,8 +1024,75 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
     }
   }
 
-  private void finishDownload(final DlOp op, final boolean success, final String path,
-      final String name, final String msg) {
+  private String expectedHashOf(int id) {
+    synchronized (lock) {
+      String h = expectedHashById.get(Integer.valueOf(id));
+      return h == null ? "" : h;
+    }
+  }
+
+  private String hashFileHex(String path, int hexLen) {
+    String algo = null;
+    if (hexLen == 32) {
+      algo = "MD5";
+    } else if (hexLen == 40) {
+      algo = "SHA-1";
+    } else if (hexLen == 56) {
+      algo = "SHA-224";
+    } else if (hexLen == 64) {
+      algo = "SHA-256";
+    } else if (hexLen == 96) {
+      algo = "SHA-512";
+    }
+    if (algo == null || path == null || path.length() == 0) {
+      return null;
+    }
+    java.io.InputStream in = null;
+    try {
+      java.security.MessageDigest md =
+          java.security.MessageDigest.getInstance(algo);
+      in = new java.io.FileInputStream(path);
+      byte[] buf = new byte[8192];
+      int n;
+      while ((n = in.read(buf)) > 0) {
+        md.update(buf, 0, n);
+      }
+      byte[] dig = md.digest();
+      StringBuilder sb = new StringBuilder();
+      for (int i = 0; i < dig.length; i = i + 1) {
+        String hx = Integer.toHexString(0xFF & dig[i]);
+        if (hx.length() == 1) {
+          sb.append('0');
+        }
+        sb.append(hx);
+      }
+      return sb.toString();
+    } catch (Exception e) {
+      return null;
+    } finally {
+      if (in != null) {
+        try {
+          in.close();
+        } catch (Exception e) {
+          // abaikan
+        }
+      }
+    }
+  }
+
+  private void finishDownload(final DlOp op, boolean success, final String path,
+      final String name, String msg) {
+    if (success) {
+      String eh = expectedHashOf(op.id);
+      if (eh.length() > 0) {
+        String actual = hashFileHex(path, eh.length());
+        if (actual == null || !actual.equalsIgnoreCase(eh)) {
+          success = false;
+          msg = "hash tidak cocok (expected " + eh + ", actual "
+              + (actual == null ? "gagal hitung" : actual) + ")";
+        }
+      }
+    }
     synchronized (lock) {
       downloads.remove(Integer.valueOf(op.id));
     }
@@ -992,11 +1105,11 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
     try {
       form.runOnUiThread(new Runnable() {
         public void run() {
-          DownloadFinished(op.id, success, path, name, msg);
+          DownloadFinished(success, op.id, path, name, msg);
         }
       });
     } catch (Exception e) {
-      DownloadFinished(op.id, success, path, name, msg);
+      DownloadFinished(success, op.id, path, name, msg);
     }
     updateNotifFor(op.id);
     if (!success && !"Dibatalkan".equals(msg)) {
@@ -1038,77 +1151,6 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
       } catch (Exception e) {
         BatchFinished(fTotal, fOk, fFolder);
       }
-    }
-  }
-
-  @SimpleFunction(description = "CALL: unduh BANYAK URL sekaligus (tanpa loop manual). "
-      + "urls = list teks URL (atau satu teks URL); fileNames = list nama (atau satu teks; "
-      + "boleh kosong = otomatis semua; yang kurang dari jumlah URL = otomatis). "
-      + "Contoh: urls = [url1, url2], fileNames = kosongkan. folder seperti Download. "
-      + "Tanpa return: id tiap URL ketahuan saat DownloadStarted menyala (cocokkan via "
-      + "fileName/savePath yang dibawanya). Pantau tiap id lewat "
-      + "DownloadStarted/DownloadProgressChanged/DownloadFinished. Ringkasan lewat "
-      + "BatchFinished. Satu batch per saat. Tiap id batch bisa dipasang "
-      + "SetDownloadNotification satu-satu (notif per file).")
-  public void DownloadList(Object urls, Object fileNames,
-      String folder) {
-    int started = 0;
-    synchronized (lock) {
-      if (dlBatchActive) {
-        Shared.err(this, "Download", 0, "masih ada batch unduhan berjalan");
-        return;
-      }
-    }
-    List<String> us = toStrList(urls);
-    List<String> ns = toStrList(fileNames);
-    if (us.isEmpty()) {
-      Shared.err(this, "Download", 0, "list URL kosong");
-      return;
-    }
-    File dir = Shared.resolveRooted(folder);
-    if (dir == null) {
-      Shared.err(this, "Download", 0, "tidak bisa unduh ke Asset");
-      return;
-    }
-    synchronized (lock) {
-      dlBatchActive = true;
-      dlBatchTotal = us.size();
-      dlBatchDone = 0;
-      dlBatchOk = 0;
-      dlBatchFolder = dir.getAbsolutePath();
-    }
-    final int fTotal = us.size();
-    final String fFolder = dir.getAbsolutePath();
-    try {
-      form.runOnUiThread(new Runnable() {
-        public void run() {
-          BatchStarted(fTotal, fFolder);
-        }
-      });
-    } catch (Exception e) {
-      // abaikan
-    }
-    for (int i = 0; i < us.size(); i = i + 1) {
-      String fn = i < ns.size() ? ns.get(i) : "";
-      int id = Ids.createFor(Ids.DOWNLOAD);
-      if (id < 1) {
-        synchronized (lock) {
-          dlBatchTotal = dlBatchTotal - 1;
-          if (dlBatchDone >= dlBatchTotal) {
-            dlBatchActive = false;
-          }
-        }
-        continue;
-      }
-      Ids.unregister(Ids.DOWNLOAD, id);
-      started = started + 1;
-      Download(id, us.get(i), fn, folder);
-    }
-    if (started == 0) {
-      synchronized (lock) {
-        dlBatchActive = false;
-      }
-      Shared.err(this, "Download", 0, "tidak ada URL yang bisa mulai");
     }
   }
 
@@ -1188,7 +1230,9 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
       op.paused = false;
       op.pauseLock.notifyAll();
     }
-    Ids.setActive(Ids.DOWNLOAD, id, true);
+    synchronized (lock) {
+      lastTouchedId = id;
+    }
     infoOf(id).status = "jalan";
   }
 
@@ -1261,35 +1305,28 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
       }
     }
     cancelStatic(id);
-    Download(id, u, fn, folder);
+    Download(id, u, fn, folder, expectedHashOf(id));
   }
 
-  @SimpleFunction(description = "Total URL batch yang sedang jalan (0 bila tidak ada batch).")
-  public int GetBatchTotal() {
-    synchronized (lock) {
-      return dlBatchTotal;
-    }
-  }
 
-  @SimpleFunction(description = "Jumlah URL batch yang sudah selesai (sukses/gagal).")
-  public int GetBatchDone() {
-    synchronized (lock) {
-      return dlBatchDone;
-    }
-  }
 
-  @SimpleFunction(description = "Jumlah URL batch yang sukses.")
-  public int GetBatchOk() {
+
+  @SimpleFunction(description = "GET: Usul id unduhan terkecil yang belum dipakai (Number). Hasil tidak disimpan; langsung dikeluarkan.")
+  public int CreateSuggestedUniqueIdDownload() {
     synchronized (lock) {
-      return dlBatchOk;
+      int cand = 1;
+      while (heldIds.contains(Integer.valueOf(cand))) {
+        cand = cand + 1;
+      }
+      return cand;
     }
   }
 
   // ================= ID =================
 
-  @SimpleFunction(description = "Buat id unduhan unik baru (Number, siap pakai ke Download). "
+  @SimpleFunction(description = "GET: Buat id unduhan unik baru (Number, siap pakai ke Download). "
       + "Urutan pembuatan menentukan urutan list.")
-  public int CreateDownloadId() {
+  public int CreateUniqueIdDownload() {
     int id = Ids.createFor(Ids.DOWNLOAD);
     if (id < 1) {
       Shared.err(this, "Download", 0, "gagal buat id");
@@ -1299,50 +1336,49 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "Semua id unduhan yang dipegang (URUT PEMBUATAN, "
       + "index 1 = pertama dibuat). Termasuk yang dijeda.")
-  public List<Integer> GetDownloadIds() {
-    return Ids.idsOf(Ids.DOWNLOAD);
-  }
-
-  @SimpleFunction(description = "Id unduhan yang terdaftar (URUT PEMBUATAN). "
-      + "Termasuk yang dijeda/selesai/gagal; kecuali yang sudah di-Remove.")
-  public List<Integer> GetActiveDownloadIds() {
-    return Ids.activeIdsOf(Ids.DOWNLOAD);
+  public List<Integer> GetListUniqueIdsDownload() {
+    synchronized (lock) {
+      return new ArrayList<Integer>(heldIds);
+    }
   }
 
   @SimpleFunction(description = "Id unduhan yang terakhir disentuh (dibuat atau di-start). "
       + "-1 bila kosong. Beda dengan GetLastDownloadId (terakhir dibuat).")
-  public int CurrentDownloadId() {
-    return Ids.currentOf(Ids.DOWNLOAD);
+  public int GetCurrentActiveIdDownload() {
+    return curIdDl();
   }
 
   @SimpleFunction(description = "Id index 1 = PERTAMA DIBUAT. -1 bila kosong.")
-  public int GetFirstDownloadId() {
-    return Ids.firstOf(Ids.DOWNLOAD);
-  }
-
-  @SimpleFunction(description = "Id unduhan TERAKHIR DIBUAT. -1 bila kosong. Beda dengan "
-      + "CurrentDownloadId (terakhir disentuh).")
-  public int GetLastDownloadId() {
-    return Ids.lastOf(Ids.DOWNLOAD);
+  public int GetFirstUniqueIdDownload() {
+    synchronized (lock) {
+      return heldIds.isEmpty() ? -1 : heldIds.get(0).intValue();
+    }
   }
 
   @SimpleFunction(description = "Id yang dibuat TEPAT SEBELUM id ini. -1 bila tidak ada.")
-  public int GetPreviousDownloadId(int id) {
-    return Ids.previousOf(Ids.DOWNLOAD, id);
+  public int GetPreviousUniqueIdDownload(int id) {
+    synchronized (lock) {
+      int idx = heldIds.indexOf(Integer.valueOf(id));
+      if (idx <= 0) {
+        return -1;
+      }
+      return heldIds.get(idx - 1).intValue();
+    }
   }
 
   @SimpleFunction(description = "True bila id unduhan ini terdaftar (tetap aktif walau "
       + "jeda/selesai/gagal/batal). False = belum ada / sudah dihapus via RemoveDownloadId.")
   public boolean IsDownloadIdActive(int id) {
-    return Ids.isActive(Ids.DOWNLOAD, id);
+    synchronized (lock) {
+      return heldIds.contains(Integer.valueOf(id));
+    }
   }
 
   @SimpleFunction(description = "Hapus id unduhan: batalkan bila jalan + lepas id "
       + "(otomatis beres-beres).")
   public void RemoveDownloadId(int id) {
     cancelStatic(id);
-    Ids.setActive(Ids.DOWNLOAD, id, false);
-    Ids.unregister(Ids.DOWNLOAD, id);
+    removeHeld(id);
     synchronized (lock) {
       infos.remove(Integer.valueOf(id));
       notifOn.remove(Integer.valueOf(id));
@@ -1361,28 +1397,6 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "SET: tampilkan progres unduhan di bar notifikasi "
-      + "Android (otomatis: nama file + persen). show=true = tampil + update "
-      + "tiap Started/Progress/Finished; show=false = matikan + hapus notif id itu. "
-      + "Pasang sesudah Download, atau di dalam event DownloadStarted/"
-      + "ProgressChanged (id sudah terdaftar; di Finished kurang relevan). "
-      + "Tiap id hasil DownloadList bisa dipasang satu-satu (notif per file). "
-      + "Android 13+ butuh izin POST_NOTIFICATIONS (minta via blok SetNotificationPermission Tools_Sheet "
-      + "ATAU RequestPermission Tools_Base). Tanpa feedback.")
-  public void SetDownloadNotification(int id, boolean show) {
-    synchronized (lock) {
-      if (show) {
-        notifOn.put(Integer.valueOf(id), Boolean.valueOf(true));
-      } else {
-        notifOn.remove(Integer.valueOf(id));
-      }
-    }
-    if (!show) {
-      cancelNotif(id);
-      return;
-    }
-    updateNotifFor(id);
-  }
 
   private void updateNotifFor(int id) {
     if (!notifEnabled(id)) {
@@ -1548,19 +1562,6 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
     return out;
   }
 
-  @SimpleFunction(description = "Fallback polling untuk event batch: list "
-      + "[batchJalan, total, selesai, ok]. Contoh ambil total: select list item "
-      + "(hasil blok ini) index 2. Jalan pintas: GetBatchTotal/GetBatchDone/GetBatchOk.")
-  public List<Object> GetBatchProgress() {
-    ArrayList<Object> out = new ArrayList<Object>();
-    synchronized (lock) {
-      out.add(Boolean.valueOf(dlBatchActive));
-      out.add(Integer.valueOf(dlBatchTotal));
-      out.add(Integer.valueOf(dlBatchDone));
-      out.add(Integer.valueOf(dlBatchOk));
-    }
-    return out;
-  }
 
   @SimpleFunction(description = "Fallback polling untuk event ErrorOccurred: pesan error "
       + "terakhir operasi ini (teks kosong bila belum ada). Isi operation dengan blok OpDownload.")
@@ -1829,19 +1830,12 @@ public class Tools_Downloader extends AndroidNonvisibleComponent
 
   @SimpleEvent(description = "Unduhan selesai: success pertama, fileName paling belakang. "
       + "success=false = gagal/dibatalkan (lihat message + ErrorOccurred).")
-  public void DownloadFinished(int id, boolean success, String savePath, String fileName,
-      String message) {
-    Shared.fire(this, "DownloadFinished",
-        Integer.valueOf(id), Boolean.valueOf(success), savePath, fileName, message);
+  public void DownloadFinished(boolean success, int id, String savePath, String fileName, String message) {
+    Shared.fire(this, "DownloadFinished", Boolean.valueOf(success),
+        Integer.valueOf(id), savePath, fileName, message);
   }
 
-  @SimpleEvent(description = "Batch unduhan dimulai: total URL + folder tujuan.")
-  public void BatchStarted(int total, String folder) {
-    Shared.fire(this, "BatchStarted",
-        Integer.valueOf(total), folder);
-  }
 
-  @SimpleEvent(description = "Batch unduhan selesai semua: total + jumlah ok + folder.")
   public void BatchFinished(int total, int okCount, String folder) {
     Shared.fire(this, "BatchFinished",
         Integer.valueOf(total), Integer.valueOf(okCount), folder);

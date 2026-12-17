@@ -93,21 +93,24 @@ public final class Shared {
     allInOneSink = c;
   }
 
-  /** Kirim event ke komponen asal + salinannya ke All-in-One (bila ada & beda). */
+  /** Kirim event ke komponen asal + salinannya ke All-in-One (bila ada & beda).
+   *  V2: kegagalan dispatch TIDAK ditelan diam-diam — dicatat ke Log Android
+   *  (tag ToolsShared) agar investigasi bisa menemukan event yang hilang.
+   *  Kegagalan ke sink tidak mengubah hasil komponen asal. */
   public static boolean fire(Component origin, String event, Object... args) {
     boolean r = false;
     try {
       r = EventDispatcher.dispatchEvent(origin, event, args);
-    } catch (Exception e) {
-      // abaikan
+    } catch (Throwable e) {
+      android.util.Log.e("ToolsShared", "dispatch gagal: " + event, e);
     }
     try {
       Component s = allInOneSink;
       if (s != null && s != origin) {
         EventDispatcher.dispatchEvent(s, event, args);
       }
-    } catch (Exception e) {
-      // abaikan
+    } catch (Throwable e) {
+      android.util.Log.e("ToolsShared", "dispatch sink gagal: " + event, e);
     }
     return r;
   }

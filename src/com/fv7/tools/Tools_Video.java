@@ -27,25 +27,35 @@ import com.google.appinventor.components.runtime.AndroidViewComponent;
 import com.google.appinventor.components.runtime.ComponentContainer;
 import com.google.appinventor.components.runtime.EventDispatcher;
 import com.google.appinventor.components.runtime.OnDestroyListener;
+import com.google.appinventor.components.annotations.Options;
+import com.fv7.tools.helpers.VideoFit;
+import com.fv7.tools.helpers.VideoOrientation;
+import com.fv7.tools.helpers.VideoQuality;
+import com.google.appinventor.components.runtime.util.YailDictionary;
+
+import java.net.HttpURLConnection;
+import java.net.URL;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 @UsesPermissions("android.permission.INTERNET")
 @DesignerComponent(
-    version = 27,
-    description = "Tools_Video: putar BANYAK video ber-id di dalam layout (Arrangement MIT / dinamis), "
-        + "kontrol ala VLC (pause/resume/seek/maju/mundur/double-tap), loop, volume. "
-        + "Satu id = satu video, bisa jalan bareng. Id dikelola CreateVideoId (atau "
-        + "CreateUniqueId Tools_Base). List id URUT PEMBUATAN (index 1 = pertama dibuat). "
-        + "Streaming URL butuh izin INTERNET (otomatis dibawa komponen ini). Akhiran In = "
-        + "butuh wadah layout. Konvensi awalan: Is = cek boolean; Call = async + hasil "
-        + "lewat event; Set = langsung tanpa feedback; Get = nilai balik sinkron.",
+    version = 1,
+    description = "Tools_Video V2: putar BANYAK video ber-id di dalam layout "
+        + "(Arrangement MIT / dinamis), kontrol lengkap (pause, lanjutkan, stop, "
+        + "seek, maju, mundur), volume/loop/bisu per id, header khusus, kualitas "
+        + "YouTube, dan paket codec. Satu id = satu video; id dikelola "
+        + "CreateUniqueIdVideo. Lebar/tinggi memakai angka MIT (-2 Match Parent, "
+        + "-1 Wrap Content, positif piksel). Kegagalan selalu lewat ErrorOccurred "
+        + "berawalan [FILE]/[NET]/[CODEC]/[YT].",
     category = ComponentCategory.EXTENSION,
     nonVisible = true,
     androidMinSdk = 21,
@@ -69,12 +79,31 @@ public class Tools_Video extends AndroidNonvisibleComponent
   private final Map<Integer, Boolean> loops =
       new HashMap<Integer, Boolean>();
   private static final Map<Integer, MediaPlayer> mps =
-      new HashMap<Integer, MediaPlayer>();
+      new LinkedHashMap<Integer, MediaPlayer>();
   private static final Map<Integer, Integer> mutedPrev =
-      new HashMap<Integer, Integer>();
+      new LinkedHashMap<Integer, Integer>();
 
-  private static final Map<Integer, VideoView> views = new HashMap<Integer, VideoView>();
-  private static final Map<Integer, Boolean> readies = new HashMap<Integer, Boolean>();
+  private static final Map<Integer, VideoView> views =
+      new LinkedHashMap<Integer, VideoView>();
+  private static final Map<Integer, Boolean> readies =
+      new LinkedHashMap<Integer, Boolean>();
+  private static final List<Integer> heldIds = new ArrayList<Integer>();
+  private static final Map<Integer, Map<String, String>> headersById =
+      new LinkedHashMap<Integer, Map<String, String>>();
+  private static Map<String, String> headersAll =
+      new LinkedHashMap<String, String>();
+  private static final Map<Integer, String> kindsById =
+      new LinkedHashMap<Integer, String>();
+  private static final Map<Integer, String> viewOrientById =
+      new LinkedHashMap<Integer, String>();
+  private static final Map<Integer, String> viewFitById =
+      new LinkedHashMap<Integer, String>();
+  private static int lastTouchedId = -1;
+  private static volatile String ytQuality = "Auto";
+  private static volatile int packProgress = 0;
+  private static final java.util.Set<String> EXOTIC_EXT =
+      new HashSet<String>(java.util.Arrays.asList(
+          "avi", "wmv", "flv", "rm", "rmvb", "ogv", "divx", "xvid"));
   private static final Object videoLock = new Object();
   private Handler mediaTicks = null;
 
@@ -83,7 +112,7 @@ public class Tools_Video extends AndroidNonvisibleComponent
       try {
         ArrayList<Integer> keys;
         synchronized (videoLock) {
-          keys = new ArrayList<Integer>(views.keySet());
+          keys = new ArrayList<Integer>(heldIds);
         }
         for (int i = 0; i < keys.size(); i = i + 1) {
           int vid = keys.get(i).intValue();
@@ -232,25 +261,67 @@ public class Tools_Video extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "CALL: Putar video ber-id di dalam layout (Arrangement MIT / "
-      + "dinamis). Bisa jalan bareng (satu id = satu video). path file (/Download/... atau "
-      + "absolut apa adanya), content:// (langsung), atau http(s) URL (streaming, izin INTERNET otomatis dibawa). "
-      + "id dari CreateVideoId atau CreateUniqueId Tools_Base. "
-      + "Atur tinggi wadah (mis. 300px) agar video kelihatan. Id yang masih main tidak bisa "
-      + "dipakai ulang (Stop/Pause dulu). Id yang sama diputar di wadah lain = PINDAH "
-      + "(lepas dari wadah lama). Stop lalu Play = mulai dari awal. Double-tap "
-      + "mati secara default (nyalakan via DoubleTapSeek bila butuh). Video mengikuti ukuran "
-      + "wadah (bisa gepeng bila rasio beda; samakan rasio wadah dengan video). Controller "
-      + "bawaan + slider sendiri bisa rebutan: pilih satu. Sukses menembak VideoStarted; "
-      + "gagal via ErrorOccurred.")
-  public void PlayVideoIn(final AndroidViewComponent container,
-      final String path, final int id) {
+  private int mit_lp(int v) {
+    if (v == -2) {
+      return ViewGroup.LayoutParams.MATCH_PARENT;
+    }
+    if (v == -1) {
+      return ViewGroup.LayoutParams.WRAP_CONTENT;
+    }
+    return v > 0 ? v : ViewGroup.LayoutParams.MATCH_PARENT;
+  }
+
+  private String extOf(String p) {
+    String s = p == null ? "" : p;
+    int q = s.indexOf('?');
+    if (q >= 0) {
+      s = s.substring(0, q);
+    }
+    int slash = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
+    String name = slash >= 0 ? s.substring(slash + 1) : s;
+    int dot = name.lastIndexOf('.');
+    if (dot < 0 || dot == name.length() - 1) {
+      return "";
+    }
+    return name.substring(dot + 1).toLowerCase(java.util.Locale.US);
+  }
+
+  @SimpleFunction(description = "CALL: Putar video ber-id di dalam layout "
+      + "(Arrangement MIT / dinamis). Urutan soket: UniqueId, Container, Path, "
+      + "Width, Height. Width/Height memakai angka MIT: -2 = Match Parent, "
+      + "-1 = Wrap Content, nilai positif = piksel. Path file absolut apa "
+      + "adanya, content:// langsung, atau http(s) URL streaming (izin "
+      + "INTERNET otomatis dibawa). Id dari CreateUniqueIdVideo. Id yang masih "
+      + "main tidak bisa dipakai ulang (Pause/Stop dulu); id yang sama di wadah "
+      + "lain = PINDAH (lepas dari wadah lama). Atur tinggi wadah agar video "
+      + "kelihatan. Sukses lewat VideoStarted; gagal lewat ErrorOccurred "
+      + "berawalan [FILE]/[NET]/[CODEC]/[YT].")
+  public void PlayVideoIn(final int id, final AndroidViewComponent container,
+      final String path, final int width, final int height) {
     if (id < 1) {
-      Shared.err(this, "Video", id, "id harus >= 1 (pakai CreateVideoId)");
+      Shared.err(this, "Video", id,
+          "id harus >= 1 (pakai CreateUniqueIdVideo)");
       return;
     }
-    if (!Ids.register(Ids.VIDEO, id)) {
-      Shared.err(this, "Video", id, "ID " + id + " sedang dipakai video lain");
+    boolean busyNow = false;
+    synchronized (videoLock) {
+      if (heldIds.contains(Integer.valueOf(id))) {
+        VideoView cur = views.get(Integer.valueOf(id));
+        try {
+          busyNow = cur != null && cur.isPlaying();
+        } catch (Exception e) {
+          busyNow = false;
+        }
+      } else {
+        heldIds.add(Integer.valueOf(id));
+      }
+      if (!busyNow) {
+        lastTouchedId = id;
+      }
+    }
+    if (busyNow) {
+      Shared.err(this, "Video", id,
+          "ID " + id + " masih main (Pause / Stop dulu)");
       return;
     }
     try {
@@ -259,8 +330,9 @@ public class Tools_Video extends AndroidNonvisibleComponent
           try {
             ViewGroup vg = groupOf(container);
             if (vg == null) {
-              Ids.unregister(Ids.VIDEO, id);
-              Shared.err(Tools_Video.this, "Video", id, "layout tidak valid");
+              stopStatic(id);
+              Shared.err(Tools_Video.this, "Video", id,
+                  "[FILE] layout tidak valid");
               return;
             }
             VideoView old;
@@ -321,28 +393,55 @@ public class Tools_Video extends AndroidNonvisibleComponent
               }
             }
             ViewGroup.LayoutParams lp = new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT);
+                mit_lp(width), mit_lp(height));
             vg.addView(fVv, lp);
             synchronized (videoLock) {
               readies.put(Integer.valueOf(id), Boolean.valueOf(false));
             }
             String sv = Shared.clean(path);
             if (sv.length() == 0) {
-              Ids.unregister(Ids.VIDEO, id);
-              Shared.err(Tools_Video.this, "Video", id, "path kosong");
+              stopStatic(id);
+              Shared.err(Tools_Video.this, "Video", id, "[FILE] path kosong");
+              return;
+            }
+            String lowPath = sv.toLowerCase(java.util.Locale.US);
+            if (lowPath.contains("youtube.com")
+                || lowPath.contains("youtu.be")) {
+              stopStatic(id);
+              Shared.err(Tools_Video.this, "Video", id,
+                  "[YT] ekstraksi URL YouTube belum tersedia di mesin ini; "
+                      + "unduh berkas video dulu lalu putar dari file");
               return;
             }
             if (sv.regionMatches(true, 0, "http", 0, 4)) {
+              String ext = extOf(sv);
+              if (EXOTIC_EXT.contains(ext) && !isVideoPackReadyInternal()) {
+                stopStatic(id);
+                Shared.err(Tools_Video.this, "Video", id,
+                    "[CODEC] format ." + ext + " butuh paket codec; "
+                        + "panggil DownloadVideoPack dulu");
+                VideoPackReady(false, "paket codec video belum siap");
+                return;
+              }
+              synchronized (videoLock) {
+                kindsById.put(Integer.valueOf(id), "http");
+              }
               fVv.setVideoURI(android.net.Uri.parse(sv));
             } else if (Shared.isContentUri(sv)) {
+              synchronized (videoLock) {
+                kindsById.put(Integer.valueOf(id), "content");
+              }
               fVv.setVideoURI(android.net.Uri.parse(sv));
             } else if (sv.startsWith("file://")) {
               File fv = Shared.resolveRooted(sv);
               if (fv == null || !fv.exists()) {
-                Ids.unregister(Ids.VIDEO, id);
-                Shared.err(Tools_Video.this, "Video", id, "file tidak ada");
+                stopStatic(id);
+                Shared.err(Tools_Video.this, "Video", id,
+                    "[FILE] file tidak ada: " + sv);
                 return;
+              }
+              synchronized (videoLock) {
+                kindsById.put(Integer.valueOf(id), "file");
               }
               fVv.setVideoPath(fv.getAbsolutePath());
             } else if (Shared.isAssetPath(sv)) {
@@ -371,13 +470,20 @@ public class Tools_Video extends AndroidNonvisibleComponent
                   // abaikan
                 }
               }
+              synchronized (videoLock) {
+                kindsById.put(Integer.valueOf(id), "asset");
+              }
               fVv.setVideoPath(dst.getAbsolutePath());
             } else {
               File f = Shared.resolveRooted(sv);
               if (f == null || !f.exists()) {
-                Ids.unregister(Ids.VIDEO, id);
-                Shared.err(Tools_Video.this, "Video", id, "file tidak ada");
+                stopStatic(id);
+                Shared.err(Tools_Video.this, "Video", id,
+                    "[FILE] file tidak ada: " + sv);
                 return;
+              }
+              synchronized (videoLock) {
+                kindsById.put(Integer.valueOf(id), "file");
               }
               fVv.setVideoPath(f.getAbsolutePath());
             }
@@ -385,17 +491,23 @@ public class Tools_Video extends AndroidNonvisibleComponent
             fVv.start();
             updateTickState();
           } catch (Exception e) {
-            Ids.unregister(Ids.VIDEO, id);
+            String kind;
+            synchronized (videoLock) {
+              kind = kindsById.get(Integer.valueOf(id));
+            }
+            stopStatic(id);
             String m = e.getMessage();
+            String tag = "http".equals(kind) ? "[NET]" : "[FILE]";
             Shared.err(Tools_Video.this, "Video", id,
-                m == null ? "video gagal diputar" : m);
+                tag + " video gagal diputar" + (m == null ? "" : ": " + m));
           }
         }
       });
     } catch (Exception e) {
-      Ids.unregister(Ids.VIDEO, id);
+      stopStatic(id);
       String m = e.getMessage();
-      Shared.err(this, "Video", id, m == null ? "video gagal diputar" : m);
+      Shared.err(this, "Video", id,
+          "[FILE] video gagal diputar" + (m == null ? "" : ": " + m));
       return;
     }
   }
@@ -420,7 +532,7 @@ public class Tools_Video extends AndroidNonvisibleComponent
         } catch (Exception e) {
           // abaikan
         }
-        Ids.setActive(Ids.VIDEO, id, true);
+        synchronized (videoLock) { lastTouchedId = id; }
         int dur = 0;
         try {
           dur = vv.getDuration();
@@ -462,8 +574,16 @@ public class Tools_Video extends AndroidNonvisibleComponent
             return true;
           }
         }
+        String kind;
+        synchronized (videoLock) {
+          kind = kindsById.get(Integer.valueOf(id));
+        }
+        String tag = "http".equals(kind) ? "[NET]"
+            : ("content".equals(kind) || "asset".equals(kind)
+                ? "[FILE]" : "[CODEC]");
         Shared.err(Tools_Video.this, "Video", id,
-            "format tidak didukung / file rusak");
+            tag + " video gagal diputar / format tidak didukung (what="
+                + what + ", extra=" + extra + ")");
         updateTickState();
         return true;
       }
@@ -498,7 +618,7 @@ public class Tools_Video extends AndroidNonvisibleComponent
                   vv.pause();
                 } else {
                   vv.start();
-                  Ids.setActive(Ids.VIDEO, id, true);
+                  synchronized (videoLock) { lastTouchedId = id; }
                 }
                 updateTickState();
               }
@@ -558,7 +678,7 @@ public class Tools_Video extends AndroidNonvisibleComponent
       VideoView vv = viewOf(id);
       if (vv != null && readyOf(id) && !vv.isPlaying()) {
         vv.start();
-        Ids.setActive(Ids.VIDEO, id, true);
+        synchronized (videoLock) { lastTouchedId = id; }
         updateTickState();
       } else {
       }
@@ -714,8 +834,14 @@ public class Tools_Video extends AndroidNonvisibleComponent
                 readies.remove(Integer.valueOf(gid));
                 mps.remove(Integer.valueOf(gid));
                 mutedPrev.remove(Integer.valueOf(gid));
-                Ids.setActive(Ids.VIDEO, gid, false);
-                Ids.unregister(Ids.VIDEO, gid);
+                heldIds.remove(Integer.valueOf(gid));
+                headersById.remove(Integer.valueOf(gid));
+                kindsById.remove(Integer.valueOf(gid));
+                viewOrientById.remove(Integer.valueOf(gid));
+                viewFitById.remove(Integer.valueOf(gid));
+                if (lastTouchedId == gid) {
+                  lastTouchedId = -1;
+                }
               }
             }
             updateTickState();
@@ -740,6 +866,14 @@ public class Tools_Video extends AndroidNonvisibleComponent
       readies.remove(Integer.valueOf(id));
       mps.remove(Integer.valueOf(id));
       mutedPrev.remove(Integer.valueOf(id));
+      heldIds.remove(Integer.valueOf(id));
+      headersById.remove(Integer.valueOf(id));
+      kindsById.remove(Integer.valueOf(id));
+      viewOrientById.remove(Integer.valueOf(id));
+      viewFitById.remove(Integer.valueOf(id));
+      if (lastTouchedId == id) {
+        lastTouchedId = -1;
+      }
     }
     if (vv != null) {
       try {
@@ -766,14 +900,12 @@ public class Tools_Video extends AndroidNonvisibleComponent
         // abaikan
       }
     }
-    Ids.setActive(Ids.VIDEO, id, false);
-    Ids.unregister(Ids.VIDEO, id);
   }
 
   // ================= ID =================
 
-  @SimpleFunction(description = "Buat id video unik baru (Number, siap pakai ke PlayVideoIn).")
-  public int CreateVideoId() {
+  @SimpleFunction(description = "GET: Buat id video unik baru (Number, siap pakai ke PlayVideoIn).")
+  public int CreateUniqueIdVideo() {
     int id = Ids.createFor(Ids.VIDEO);
     if (id < 1) {
       Shared.err(this, "Video", 0, "gagal buat id");
@@ -781,44 +913,68 @@ public class Tools_Video extends AndroidNonvisibleComponent
     return id;
   }
 
-  @SimpleFunction(description = "Semua id video yang dipegang (URUT PEMBUATAN, "
-      + "index 1 = pertama dibuat).")
-  public List<Integer> GetVideoIds() {
-    return Ids.idsOf(Ids.VIDEO);
+  @SimpleFunction(description = "GET: Semua id video yang dipegang Tools_Video "
+      + "(URUT PEMBUATAN, index 1 = pertama dibuat).")
+  public List<Integer> GetListUniqueIdsVideo() {
+    synchronized (videoLock) {
+      return new ArrayList<Integer>(heldIds);
+    }
   }
 
-  @SimpleFunction(description = "Id video yang terdaftar (URUT PEMBUATAN). "
-      + "Termasuk yang dijeda/selesai; kecuali yang sudah di-Remove.")
-  public List<Integer> GetActiveVideoIds() {
-    return Ids.activeIdsOf(Ids.VIDEO);
+  @SimpleFunction(description = "GET: Id video yang sedang tampil / terakhir "
+      + "disentuh. -1 bila tidak ada video tampil.")
+  public int GetCurrentActiveIdVideo() {
+    synchronized (videoLock) {
+      if (lastTouchedId >= 1
+          && views.containsKey(Integer.valueOf(lastTouchedId))) {
+        return lastTouchedId;
+      }
+      for (int i = heldIds.size() - 1; i >= 0; i = i - 1) {
+        int hid = heldIds.get(i).intValue();
+        if (views.containsKey(Integer.valueOf(hid))) {
+          return hid;
+        }
+      }
+      return -1;
+    }
   }
 
-  @SimpleFunction(description = "Id video yang terakhir disentuh (dibuat atau di-start). "
-      + "-1 bila kosong. Beda dengan GetLastVideoId (terakhir dibuat).")
-  public int CurrentVideoId() {
-    return Ids.currentOf(Ids.VIDEO);
+  @SimpleFunction(description = "GET: Id index 1 = PERTAMA DIBUAT. -1 bila kosong.")
+  public int GetFirstUniqueIdVideo() {
+    synchronized (videoLock) {
+      return heldIds.isEmpty() ? -1 : heldIds.get(0).intValue();
+    }
   }
 
-  @SimpleFunction(description = "Id index 1 = PERTAMA DIBUAT. -1 bila kosong.")
-  public int GetFirstVideoId() {
-    return Ids.firstOf(Ids.VIDEO);
+  @SimpleFunction(description = "GET: Id yang dibuat TEPAT SEBELUM id ini. -1 bila tidak ada.")
+  public int GetPreviousUniqueIdVideo(int id) {
+    synchronized (videoLock) {
+      int idx = heldIds.indexOf(Integer.valueOf(id));
+      if (idx <= 0) {
+        return -1;
+      }
+      return heldIds.get(idx - 1).intValue();
+    }
   }
 
-  @SimpleFunction(description = "Id video TERAKHIR DIBUAT. -1 bila kosong. Beda dengan "
-      + "CurrentVideoId (terakhir disentuh).")
-  public int GetLastVideoId() {
-    return Ids.lastOf(Ids.VIDEO);
-  }
-
-  @SimpleFunction(description = "Id yang dibuat TEPAT SEBELUM id ini. -1 bila tidak ada.")
-  public int GetPreviousVideoId(int id) {
-    return Ids.previousOf(Ids.VIDEO, id);
-  }
-
-  @SimpleFunction(description = "True bila id video ini terdaftar (tetap aktif walau "
-      + "jeda/berhenti/selesai/error). False = belum ada / sudah dihapus via RemoveVideoId.")
+  @SimpleFunction(description = "GET: True bila id video ini terdaftar (tetap "
+      + "aktif walau dijeda/selesai, sampai RemoveVideoId/SetClearVideos).")
   public boolean IsVideoIdActive(int id) {
-    return Ids.isActive(Ids.VIDEO, id);
+    synchronized (videoLock) {
+      return heldIds.contains(Integer.valueOf(id));
+    }
+  }
+
+  @SimpleFunction(description = "GET: Usul id terkecil yang belum dipakai "
+      + "(Number). Belum terdaftar sampai dipakai ke PlayVideoIn.")
+  public int CreateSuggestedUniqueIdVideo() {
+    synchronized (videoLock) {
+      int cand = 1;
+      while (heldIds.contains(Integer.valueOf(cand))) {
+        cand = cand + 1;
+      }
+      return cand;
+    }
   }
 
   @SimpleFunction(description = "True bila id video ini sedang dijeda (Pause tapi "
@@ -924,7 +1080,10 @@ public class Tools_Video extends AndroidNonvisibleComponent
       + "semua id. Tanpa feedback.")
   public void SetClearVideos() {
     try {
-      List<Integer> ids = Ids.idsOf(Ids.VIDEO);
+      List<Integer> ids;
+      synchronized (videoLock) {
+        ids = new ArrayList<Integer>(heldIds);
+      }
       for (int i = 0; i < ids.size(); i = i + 1) {
         try {
           stopStatic(ids.get(i).intValue());
@@ -942,7 +1101,269 @@ public class Tools_Video extends AndroidNonvisibleComponent
       + "(otomatis beres-beres).")
   public void RemoveVideoId(int id) {
     stopStatic(id);
+    synchronized (videoLock) {
+      volumes.remove(Integer.valueOf(id));
+      loops.remove(Integer.valueOf(id));
+    }
     updateTickState();
+  }
+
+  // ================= header + tampilan + pack =================
+
+  private Map<String, String> dictToMapV(YailDictionary d) {
+    Map<String, String> out = new LinkedHashMap<String, String>();
+    if (d == null) {
+      return out;
+    }
+    try {
+      for (Object k : d.keySet()) {
+        if (k == null) {
+          continue;
+        }
+        Object v = null;
+        try {
+          v = d.get(k);
+        } catch (Exception e) {
+          v = null;
+        }
+        out.put(String.valueOf(k), v == null ? "" : String.valueOf(v));
+      }
+    } catch (Exception e) {
+      Shared.err(this, "Video", 0, "daftar header tidak terbaca");
+    }
+    return out;
+  }
+
+  @SimpleFunction(description = "SET: Pasang header khusus untuk satu id video "
+      + "(Dictionary String ke String). Disimpan untuk mesin pemutar; header "
+      + "semua id memakai SetCustomHeaderAllVideo. Id harus terdaftar (sudah Play).")
+  public void SetCustomHeaderVideoById(int id, YailDictionary headers) {
+    boolean held;
+    synchronized (videoLock) {
+      held = heldIds.contains(Integer.valueOf(id));
+    }
+    if (!held) {
+      Shared.err(this, "Video", id, "id " + id + " belum terdaftar");
+      return;
+    }
+    Map<String, String> m = dictToMapV(headers);
+    synchronized (videoLock) {
+      if (m.isEmpty()) {
+        headersById.remove(Integer.valueOf(id));
+      } else {
+        headersById.put(Integer.valueOf(id), m);
+      }
+    }
+  }
+
+  @SimpleFunction(description = "SET: Pasang header khusus untuk SEMUA video "
+      + "(Dictionary kosong = reset). Disimpan untuk mesin pemutar.")
+  public void SetCustomHeaderAllVideo(YailDictionary headers) {
+    Map<String, String> m = dictToMapV(headers);
+    synchronized (videoLock) {
+      headersAll = m;
+    }
+  }
+
+  @SimpleFunction(description = "SET: Atur tampilan satu id: Width/Height angka "
+      + "MIT (-2 Match Parent, -1 Wrap Content, positif piksel) langsung "
+      + "diterapkan ke tampilan; Orientation (Auto/Portrait/Landscape) dan Fit "
+      + "(Fit/Fill/Stretch) disimpan dan diterapkan mesin pemutar di Fase C. "
+      + "Id harus terdaftar (sudah Play).")
+  public void SetVideoView(int id, int width, int height,
+      @Options(VideoOrientation.class) String orientation,
+      @Options(VideoFit.class) String fit) {
+    boolean held;
+    synchronized (videoLock) {
+      held = heldIds.contains(Integer.valueOf(id));
+    }
+    if (!held) {
+      Shared.err(this, "Video", id, "id " + id + " belum terdaftar");
+      return;
+    }
+    String o = orientation == null ? "Auto" : orientation.trim();
+    String f = fit == null ? "Fit" : fit.trim();
+    boolean oOk = "Auto".equals(o) || "Portrait".equals(o)
+        || "Landscape".equals(o);
+    boolean fOk = "Fit".equals(f) || "Fill".equals(f) || "Stretch".equals(f);
+    if (!oOk) {
+      Shared.err(this, "Video", id,
+          "Orientation tidak dikenal: " + o + " (Auto/Portrait/Landscape)");
+      return;
+    }
+    if (!fOk) {
+      Shared.err(this, "Video", id,
+          "Fit tidak dikenal: " + f + " (Fit/Fill/Stretch)");
+      return;
+    }
+    synchronized (videoLock) {
+      viewOrientById.put(Integer.valueOf(id), o);
+      viewFitById.put(Integer.valueOf(id), f);
+    }
+    VideoView vv;
+    synchronized (videoLock) {
+      vv = views.get(Integer.valueOf(id));
+    }
+    if (vv != null) {
+      try {
+        ViewGroup.LayoutParams lp = vv.getLayoutParams();
+        if (lp == null) {
+          lp = new ViewGroup.LayoutParams(mit_lp(width), mit_lp(height));
+        } else {
+          lp.width = mit_lp(width);
+          lp.height = mit_lp(height);
+        }
+        vv.setLayoutParams(lp);
+      } catch (Exception e) {
+        Shared.err(this, "Video", id, "gagal menerapkan ukuran tampilan");
+      }
+    }
+  }
+
+  @SimpleFunction(description = "SET: Atur kualitas preferensi YouTube global "
+      + "(Auto/1080p/720p/480p/360p/AudioOnly). Disimpan untuk mesin ekstraksi "
+      + "YouTube (Fase C).")
+  public void SetYouTubeQuality(@Options(VideoQuality.class) String quality) {
+    String q = quality == null ? "Auto" : quality.trim();
+    if ("Auto".equals(q) || "1080p".equals(q) || "720p".equals(q)
+        || "480p".equals(q) || "360p".equals(q) || "AudioOnly".equals(q)) {
+      ytQuality = q;
+    } else {
+      Shared.err(this, "Video", 0,
+          "Kualitas tidak dikenal: " + q
+              + " (Auto/1080p/720p/480p/360p/AudioOnly)");
+    }
+  }
+
+  private String videoAbi() {
+    String abi = "";
+    try {
+      for (String abiStr : android.os.Build.SUPPORTED_ABIS) {
+        if (abiStr != null && abiStr.length() > 0) {
+          abi = abiStr;
+          break;
+        }
+      }
+    } catch (Exception e) {
+      abi = "";
+    }
+    if (abi.length() == 0) {
+      try {
+        abi = android.os.Build.CPU_ABI;
+      } catch (Exception e) {
+        abi = "";
+      }
+    }
+    String clean = abi == null ? ""
+        : abi.trim().toLowerCase(java.util.Locale.US)
+            .replaceAll("[^a-z0-9_-]", "-");
+    return clean.length() == 0 ? "universal" : clean;
+  }
+
+  private File videoPackFile() {
+    File dir = new File(context.getFilesDir(), "codec");
+    try {
+      if (!dir.exists()) {
+        dir.mkdirs();
+      }
+    } catch (Exception e) {
+      // abaikan, pembuatan ulang dicoba saat isReady/write
+    }
+    return new File(dir, "video-" + videoAbi() + ".zip");
+  }
+
+  private boolean isVideoPackReadyInternal() {
+    try {
+      File pf = videoPackFile();
+      return pf.exists() && pf.length() > 0;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  @SimpleFunction(description = "GET: True bila paket codec video sudah "
+      + "terunduh di penyimpanan privat aplikasi.")
+  public boolean IsVideoPackReady() {
+    return isVideoPackReadyInternal();
+  }
+
+  @SimpleFunction(description = "GET: Progres unduhan paket codec video "
+      + "0-100 (0 bila belum mengunduh).")
+  public int GetVideoPackProgress() {
+    return packProgress;
+  }
+
+  @SimpleFunction(description = "CALL: Unduh paket codec video per ABI ke "
+      + "penyimpanan privat aplikasi. Hasil lewat VideoPackProgress/"
+      + "VideoPackReady; gagal lewat ErrorOccurred berawalan [NET].")
+  public void DownloadVideoPack() {
+    new Thread(new Runnable() {
+      public void run() {
+        packProgress = 0;
+        HttpURLConnection conn = null;
+        try {
+          URL url = new URL(
+              "https://raw.githubusercontent.com/VB-7/MiT-File_Manager/main/codec/video-"
+                  + videoAbi() + ".zip");
+          conn = (HttpURLConnection) url.openConnection();
+          conn.setConnectTimeout(15000);
+          conn.setReadTimeout(60000);
+          conn.setInstanceFollowRedirects(true);
+          int code = conn.getResponseCode();
+          if (code < 200 || code >= 300) {
+            Shared.err(Tools_Video.this, "VideoPack", 0,
+                "[NET] unduh paket codec gagal HTTP " + code);
+            VideoPackReady(false, "unduh gagal HTTP " + code);
+            return;
+          }
+          int total = conn.getContentLength();
+          File dst = videoPackFile();
+          InputStream in = conn.getInputStream();
+          FileOutputStream out = new FileOutputStream(dst);
+          try {
+            byte[] buf = new byte[8192];
+            int n;
+            long doneL = 0;
+            while ((n = in.read(buf)) > 0) {
+              out.write(buf, 0, n);
+              doneL = doneL + n;
+              if (total > 0) {
+                packProgress = (int) (doneL * 100L / total);
+                VideoPackProgress(packProgress, (int) doneL, total);
+              }
+            }
+          } finally {
+            try {
+              out.close();
+            } catch (Exception e) {
+              // abaikan
+            }
+            try {
+              in.close();
+            } catch (Exception e) {
+              // abaikan
+            }
+          }
+          packProgress = 100;
+          VideoPackProgress(100, total, total);
+          VideoPackReady(true, dst.getAbsolutePath());
+        } catch (Exception e) {
+          String m = e.getMessage();
+          Shared.err(Tools_Video.this, "VideoPack", 0,
+              "[NET] unduh paket codec gagal: "
+                  + (m == null ? "jaringan" : m));
+          VideoPackReady(false, m == null ? "unduh gagal" : m);
+        } finally {
+          if (conn != null) {
+            try {
+              conn.disconnect();
+            } catch (Exception e) {
+              // abaikan
+            }
+          }
+        }
+      }
+    }).start();
   }
 
   // ================= pengaturan =================
@@ -1078,6 +1499,21 @@ public class Tools_Video extends AndroidNonvisibleComponent
     Shared.fire(this, "VideoFinished", Integer.valueOf(id));
   }
 
+  @SimpleEvent(description = "Progres unduhan paket codec video: percent "
+      + "(0-100) + bytesDone + bytesTotal.")
+  public void VideoPackProgress(int percent, int bytesDone, int bytesTotal) {
+    Shared.fire(this, "VideoPackProgress",
+        Integer.valueOf(percent), Integer.valueOf(bytesDone),
+        Integer.valueOf(bytesTotal));
+  }
+
+  @SimpleEvent(description = "Unduhan paket codec video selesai/gagal: "
+      + "success + message.")
+  public void VideoPackReady(boolean success, String message) {
+    Shared.fire(this, "VideoPackReady",
+        Boolean.valueOf(success), message);
+  }
+
   @SimpleEvent(description = "SATU-SATUNYA error Tools_Video. component = nama operasi "
       + "(isi dengan OpVideo untuk if). Contoh: jika component = OpVideo "
       + "maka tampilkan message.")
@@ -1112,7 +1548,7 @@ public class Tools_Video extends AndroidNonvisibleComponent
     try {
       ArrayList<Integer> keys;
       synchronized (videoLock) {
-        keys = new ArrayList<Integer>(views.keySet());
+        keys = new ArrayList<Integer>(heldIds);
       }
       for (int i = 0; i < keys.size(); i = i + 1) {
         stopStatic(keys.get(i).intValue());

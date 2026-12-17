@@ -45,13 +45,13 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 30,    description = "Tools_Image: tampilkan BANYAK gambar ber-id ke layout (path/URL/base64 mandiri) + "
-        + "gambar dari base64 + info ukuran. Id dikelola CreateImageId / Tools_Base. "
+    version = 1,    description = "Tools_Image: tampilkan BANYAK gambar ber-id ke layout (path/URL/base64 mandiri) + "
+        + "gambar dari base64 + info ukuran. Id disimpan oleh CreateImage/CreateImageSlider; id dari CreateUniqueId generik Tools_Base. "
         + "Sukses menembak ImageShown (id + path); gagal via ErrorOccurred. "
-        + "List id URUT PEMBUATAN (index 1 = pertama dibuat). INGAT DUA KALENDER: "
-        + "daftar id mulai dari 1, TAPI halaman slider mulai dari 0. Slider TANPA "
+        + "List id URUT PEMBUATAN (index 1 = pertama dibuat); semua indeks "
+        + "halaman juga mulai dari 1. Slider TANPA "
         + "batas jumlah; URL gambar diunduh sekali lalu di-cache otomatis (maks "
-        + "80MB bawaan, atur via SetImageCacheMaxMB; terlama dihapus dulu; "
+        + "80MB bawaan, atur via ImageCacheMaxMB; terlama dihapus dulu; "
         + "bersihkan manual via SetClearImageCache). "
         + "Konvensi awalan: Is = boolean (colok ke if), Call = async + hasil lewat "
         + "event, Set = tanpa feedback sukses (gagal via ErrorOccurred), Get = nilai "
@@ -78,7 +78,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
   private static final Map<Integer, ZoomHandler> zoomHandlers =
       new HashMap<Integer, ZoomHandler>();
 
-  /** Slider: root scroll + deret gambar. */
+  /** Slider: root slider + deret gambar. */
   private static final class Slider {
     ViewGroup root;
     LinearLayout box;
@@ -109,38 +109,27 @@ public class Tools_Image extends AndroidNonvisibleComponent
       new HashMap<Integer, Slider>();
   private static String lastPicturePath = "";
 
-  /** Wadah sesuai keluarga: scroll bebas vs slider snap (struktur Slider dipakai bersama). */
+  /** Wadah sesuai keluarga: slider bebas vs slider snap (struktur Slider dipakai bersama). */
   private static Map<Integer, Slider> storeOf(boolean isScroll) {
     return isScroll ? scrolls : sliders;
   }
 
-  /** Nama operasi/tipe id sesuai keluarga ("Scroll" vs "Slider"). */
+  /** Nama operasi/tipe id sesuai keluarga ("ImageSlider" gulir-bebas; snap lama diputus). */
   private static String kindOf(boolean isScroll) {
     return isScroll ? Ids.SCROLL : Ids.SLIDER;
   }
 
   private void fireGalleryCreated(boolean isScroll, int id, boolean horizontal) {
-    if (isScroll) {
-      ScrollCreated(id, horizontal);
-    } else {
-      SliderCreated(id, horizontal);
-    }
+    ImageSliderCreated(id, horizontal);
   }
 
   private void fireGalleryChanged(boolean isScroll, int id, int index) {
-    if (isScroll) {
-      ScrollChanged(id, index);
-    } else {
-      SliderChanged(id, index);
-    }
+    // Indeks keluar selalu 1-based (blueprint); internal tetap 0-based.
+    ImageSliderChanged(id, index + 1);
   }
 
   private void fireGalleryClicked(boolean isScroll, int id, int index) {
-    if (isScroll) {
-      ScrollClicked(id, index);
-    } else {
-      SliderClicked(id, index);
-    }
+    ImageSliderClicked(id, index + 1);
   }
 
   public Tools_Image(ComponentContainer container) {
@@ -219,7 +208,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
 
   // ================= CACHE URL (hemat unduh-ulang) =================
 
-  /** Batas cache URL (byte). Default 80MB; atur via SetImageCacheMaxMB. */
+  /** Batas cache URL (byte). Default 80MB; atur via ImageCacheMaxMB. */
   private long imgCacheMaxBytes = 80L * 1024L * 1024L;
 
   private File imgCacheDir() {
@@ -295,6 +284,14 @@ public class Tools_Image extends AndroidNonvisibleComponent
       if (!f.exists()) {
         return null;
       }
+      if (System.currentTimeMillis() - f.lastModified() > 24L * 3600L * 1000L) {
+        try {
+          f.delete();
+        } catch (Exception e) {
+          // abaikan
+        }
+        return null;
+      }
       try {
         f.setLastModified(System.currentTimeMillis());
       } catch (Exception e) {
@@ -347,9 +344,18 @@ public class Tools_Image extends AndroidNonvisibleComponent
       if (fs == null || fs.length == 0) {
         return;
       }
+      long cut = System.currentTimeMillis() - 24L * 3600L * 1000L;
       long total = 0;
       for (int i = 0; i < fs.length; i = i + 1) {
-        total = total + fs[i].length();
+        if (fs[i].lastModified() < cut) {
+          try {
+            fs[i].delete();
+          } catch (Exception e) {
+            // abaikan
+          }
+        } else {
+          total = total + fs[i].length();
+        }
       }
       if (total <= imgCacheMaxBytes) {
         return;
@@ -382,18 +388,18 @@ public class Tools_Image extends AndroidNonvisibleComponent
       + "tampil ulang = tanpa unduh), "
       + "base64 (mentah / data:...), atau content:// — "
       + "terdeteksi otomatis. Bisa jalan bareng (satu id = satu gambar). "
-      + "id = penanda (minta ke CreateImageId / "
+      + "id = penanda (minta ke CreateUniqueId / "
       + "Tools_Base CreateUniqueId, reservasi otomatis diadopsi). "
       + "width/height angka MIT: -2 = isi penuh, -1 = otomatis, positif = pixel. "
       + "fit true = seluruh gambar muat (tidak kepotong); false = penuhi tampilan "
       + "(bisa kepotong). Catatan kamera: foto hasil kamera bisa tampil miring "
       + "(orientasi Exif belum dibaca). Sukses menembak "
       + "ImageShown; gagal via ErrorOccurred.")
-  public void ShowImage(final AndroidViewComponent container, final String source,
-      final int id, final int width, final int height,
-      final boolean fit) {
+  public void CreateImage(final int id, final String source,
+      final AndroidViewComponent container, final int height,
+      final int width, final boolean fit) {
     if (id < 1) {
-      Shared.err(this, "Image", id, "id harus >= 1 (pakai CreateImageId)");
+      Shared.err(this, "Image", id, "id harus >= 1 (pakai CreateUniqueId generik Tools_Base)");
       return;
     }
     if (!Ids.register(Ids.IMAGE, id)) {
@@ -1139,7 +1145,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
       + "= pixel. Persen tidak didukung blok ini; resep setengah layar: bungkus "
       + "dalam 2 Arrangement sejajar (masing-masing -2 = terbagi rata), gambar di "
       + "dalamnya -2. Sukses diam; id tidak ada via ErrorOccurred.")
-  public void SetImageSize(final int id, final int width, final int height) {
+  public void SetImageSize(final int id, final int height, final int width) {
     try {
       form.runOnUiThread(new Runnable() {
         public void run() {
@@ -1227,7 +1233,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "SET: ganti gambar ber-id yang SUDAH tampil "
-      + "dengan sumber baru. SATU pintu input sama seperti ShowImage: "
+      + "dengan sumber baru. SATU pintu input sama seperti CreateImage: "
       + "path file/asset, file:/// absolut, http(s) URL (di-cache otomatis), "
       + "base64 (mentah / data:...), atau content:// — terdeteksi otomatis. "
       + "View, ukuran & mode fit TETAP (tidak dibuat ulang); zoom bila aktif "
@@ -1240,9 +1246,10 @@ public class Tools_Image extends AndroidNonvisibleComponent
     }
     if (cur == null) {
       Shared.err(this, "Image", id,
-          "id gambar tidak ada (tampilkan dulu via ShowImage)");
+          "id gambar tidak ada (tampilkan dulu via CreateImage)");
       return;
     }
+    Ids.setCurrent(Ids.IMAGE, id);
     final String src = Shared.clean(source == null ? "" : source);
     if (src.length() == 0) {
       Shared.err(this, "Image", id, "gambar kosong");
@@ -1306,7 +1313,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
                 ImageView iv = imageOf(id);
                 if (iv == null) {
                   Shared.err(Tools_Image.this, "Image", id,
-                      "id gambar tidak ada (tampilkan dulu via ShowImage)");
+                      "id gambar tidak ada (tampilkan dulu via CreateImage)");
                   return;
                 }
                 iv.setImageBitmap(fBmp);
@@ -1639,197 +1646,31 @@ public class Tools_Image extends AndroidNonvisibleComponent
     return out;
   }
 
-  @SimpleFunction(description = "CALL: bikin slider gambar ber-id (geser kanan-kiri "
-      + "bila horizontal=true, atas-bawah bila false). paths = list gambar langsung "
-      + "(path file/asset, URL http, atau base64; boleh list kosong = isi belakangan "
-      + "via SetSliderImages). TANPA batas jumlah (dulu maks 20); tiap gambar "
-      + "dikecilkan otomatis bila > 2048px, tapi puluhan gambar besar tetap makan "
-      + "RAM — sesuaikan. URL diunduh sekali lalu di-cache (tak perlu unduh ulang; "
-      + "bersihkan via SetClearImageCache). width/height = ukuran WADAH slider di "
-      + "dalam container (angka MIT: -2 = isi penuh, -1 = otomatis, positif = "
-      + "pixel); BUKAN ukuran isi gambar — tiap halaman menyesuaikan wadah. "
-      + "fit true = gambar muat penuh (tidak kepotong); false = penuhi halaman "
-      + "(bisa kepotong). INGAT: halaman slider mulai dari 0 "
-      + "(bukan 1 seperti daftar id). Geser menembak "
-      + "SliderChanged; baca kapan saja via GetSliderIndex.")
-  public void CreateImageSlider(final AndroidViewComponent container,
-      final int id, final boolean horizontal, final Object paths,
-      final int width, final int height, final boolean fit) {
-    if (id < 1) {
-      Shared.err(this, "Slider", id, "id harus >= 1 (pakai CreateSliderId)");
-      return;
-    }
-    if (!Ids.register(Ids.SLIDER, id)) {
-      Shared.err(this, "Slider", id, "ID " + id + " sedang dipakai slider lain");
-      return;
-    }
-    final List<String> init = toStrList(paths);
-    final List<String> first = new ArrayList<String>(init);
-    synchronized (viewLock) {
-      if (sliders.containsKey(Integer.valueOf(id))) {
-        Shared.err(this, "Slider", id, "ID " + id + " masih ada "
-            + "(Remove dulu)");
-        return;
-      }
-    }
-    try {
-      form.runOnUiThread(new Runnable() {
-        public void run() {
-          try {
-            ViewGroup vg = groupOf(container);
-            if (vg == null) {
-              Ids.setActive(Ids.SLIDER, id, false);
-              Ids.unregister(Ids.SLIDER, id);
-              Shared.err(Tools_Image.this, "Slider", id, "layout tidak valid");
-              return;
-            }
-            final int fW = mitToAndroidSize(width);
-            final int fH = mitToAndroidSize(height);
-            final boolean fFit = fit;
-            final boolean fHoriz = horizontal;
-            final ViewGroup root;
-            final LinearLayout box = new LinearLayout(activity);
-            if (horizontal) {
-              HorizontalScrollView hsv = new HorizontalScrollView(activity);
-              hsv.setHorizontalScrollBarEnabled(false);
-              hsv.setFillViewport(true);
-              box.setOrientation(LinearLayout.HORIZONTAL);
-              root = hsv;
-            } else {
-              ScrollView sv = new ScrollView(activity);
-              sv.setVerticalScrollBarEnabled(false);
-              sv.setFillViewport(true);
-              box.setOrientation(LinearLayout.VERTICAL);
-              root = sv;
-            }
-            root.setClipChildren(false);
-            box.setClipChildren(false);
-            root.addView(box, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-            vg.addView(root, new ViewGroup.LayoutParams(
-                fW, fH));
-            root.setOnTouchListener(new View.OnTouchListener() {
-              android.view.VelocityTracker vt = null;
-              public boolean onTouch(View vv, MotionEvent e) {
-                try {
-                  int a = e.getActionMasked();
-                  if (a == MotionEvent.ACTION_DOWN) {
-                    try {
-                      if (vt == null) {
-                        vt = android.view.VelocityTracker.obtain();
-                      } else {
-                        vt.clear();
-                      }
-                      vt.addMovement(e);
-                    } catch (Exception ignoredV0) {}
-                  } else if (a == MotionEvent.ACTION_MOVE) {
-                    try {
-                      if (vt != null) {
-                        vt.addMovement(e);
-                      }
-                    } catch (Exception ignoredV1) {}
-                  } else if (a == MotionEvent.ACTION_UP
-                      || a == MotionEvent.ACTION_CANCEL) {
-                    // Flick jelas = pindah 1 halaman (tak perlu mentok); lepas pelan = aturan 50%.
-                    // Ambang density-aware agar sama rasanya di semua HP.
-                    int flick = 0;
-                    if (a == MotionEvent.ACTION_UP) {
-                      try {
-                        if (vt != null) {
-                          vt.addMovement(e);
-                          vt.computeCurrentVelocity(1000);
-                          float v = fHoriz ? vt.getXVelocity() : vt.getYVelocity();
-                          float dens = 1.0f;
-                          try {
-                            dens = activity.getResources().getDisplayMetrics().density;
-                          } catch (Exception ignoredVD) {}
-                          if (dens <= 0) {
-                            dens = 1.0f;
-                          }
-                          int thresh = (int) (1200 * dens);
-                          if (v <= -thresh) {
-                            flick = 1;
-                          } else if (v >= thresh) {
-                            flick = -1;
-                          }
-                        }
-                      } catch (Exception ignoredV2) {}
-                    }
-                    try {
-                      if (vt != null) {
-                        vt.recycle();
-                        vt = null;
-                      }
-                    } catch (Exception ignoredV3) {}
-                    final int fFlick = flick;
-                    // Tetap via post: biarkan ScrollView memproses UP dulu (fling-nya),
-                    // lalu kita ambil alih dengan smoothScrollTo ke target (fling ikut mati).
-                    root.post(new Runnable() {
-                      public void run() {
-                        snapSlider(id, fFlick);
-                      }
-                    });
-                  }
-                } catch (Exception ignoredVT) {}
-                return false;
-              }
-            });
-            Slider s = new Slider();
-            s.root = root;
-            s.box = box;
-            s.horizontal = horizontal;
-            s.width = fW;
-            s.height = fH;
-            s.fit = fFit;
-            synchronized (viewLock) {
-              sliders.put(Integer.valueOf(id), s);
-            }
-            Ids.setActive(Ids.SLIDER, id, true);
-            SliderCreated(id, horizontal);
-            if (!first.isEmpty()) {
-              fillSliderImages(false, id, first);
-            }
-          } catch (Exception e) {
-            Ids.setActive(Ids.SLIDER, id, false);
-            Ids.unregister(Ids.SLIDER, id);
-            String m = e.getMessage();
-            Shared.err(Tools_Image.this, "Slider", id,
-                m == null ? "slider gagal dibuat" : m);
-          }
-        }
-      });
-    } catch (Exception e) {
-      Ids.setActive(Ids.SLIDER, id, false);
-      Ids.unregister(Ids.SLIDER, id);
-      String m = e.getMessage();
-      Shared.err(this, "Slider", id, m == null ? "slider gagal dibuat" : m);
-    }
-  }
 
-  @SimpleFunction(description = "CALL: bikin SCROLL gambar ber-id — scroll BEBAS ala medsos "
+  @SimpleFunction(description = "CALL: bikin SCROLL gambar ber-id — slider BEBAS ala medsos "
       + "(tanpa snap/paging paksa; berhenti di mana saja, fling natural). Navigasi "
-      + "presisi antar-halaman lewat SetSliderGoTo / SetSliderSelected / SliderNext / "
-      + "SliderPrevious / autoplay. Satu keluarga id dengan slider: semua block "
-      + "Set*/Get*/Is* slider + event SliderChanged/Clicked/Created tetap berlaku. "
-      + "paths, width/height, fit sama seperti CreateImageSlider. Geser menembak "
-      + "SliderChanged (index halaman terdekat); baca kapan saja via GetSliderIndex.")
-  public void CreateImageScroll(final AndroidViewComponent container,
-      final int id, final boolean horizontal, final Object paths,
-      final int width, final int height, final boolean fit) {
+      + "presisi antar-halaman lewat SetImageSliderGoTo / ImageSliderNext / "
+      + "ImageSliderPrevious / autoplay. Satu keluarga id dengan slider: semua block "
+      + "Set*/Get*/Is* slider + event ImageSliderChanged/Clicked/Created tetap berlaku. "
+      + "paths, height/width, fit seperti CreateImage. Geser menembak "
+      + "ImageSliderChanged (index halaman terdekat); baca kapan saja via GetImageSliderIndex.")
+  public void CreateImageSlider(final int id,
+      final AndroidViewComponent container, final Object paths,
+      final int height, final int width, final boolean fit,
+      final boolean horizontal) {
     if (id < 1) {
-      Shared.err(this, "Scroll", id, "id harus >= 1 (pakai CreateScrollId)");
+      Shared.err(this, "ImageSlider", id, "id harus >= 1 (pakai CreateUniqueId generik Tools_Base)");
       return;
     }
     if (!Ids.register(Ids.SCROLL, id)) {
-      Shared.err(this, "Scroll", id, "ID " + id + " sedang dipakai scroll lain");
+      Shared.err(this, "ImageSlider", id, "ID " + id + " sedang dipakai slider lain");
       return;
     }
     final List<String> init = toStrList(paths);
     final List<String> first = new ArrayList<String>(init);
     synchronized (viewLock) {
       if (scrolls.containsKey(Integer.valueOf(id))) {
-        Shared.err(this, "Scroll", id, "ID " + id + " masih ada "
+        Shared.err(this, "ImageSlider", id, "ID " + id + " masih ada "
             + "(Remove dulu)");
         return;
       }
@@ -1842,7 +1683,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
             if (vg == null) {
               Ids.setActive(Ids.SCROLL, id, false);
               Ids.unregister(Ids.SCROLL, id);
-              Shared.err(Tools_Image.this, "Scroll", id, "layout tidak valid");
+              Shared.err(Tools_Image.this, "ImageSlider", id, "layout tidak valid");
               return;
             }
             final int fW = mitToAndroidSize(width);
@@ -1870,7 +1711,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
                 ViewGroup.LayoutParams.MATCH_PARENT));
             vg.addView(root, new ViewGroup.LayoutParams(
                 fW, fH));
-            // Scroll BEBAS: tanpa listener snap. Index hanya DIIKUTI (event + preload
+            // ImageSlider BEBAS: tanpa listener snap. Index hanya DIIKUTI (event + preload
             // + ingat-posisi tetap jalan); lompat presisi lewat block GoTo/Selected/autoplay.
             android.view.ViewTreeObserver.OnScrollChangedListener watcher =
                 new android.view.ViewTreeObserver.OnScrollChangedListener() {
@@ -1894,7 +1735,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
               scrolls.put(Integer.valueOf(id), s);
             }
             Ids.setActive(Ids.SCROLL, id, true);
-            ScrollCreated(id, horizontal);
+            ImageSliderCreated(id, horizontal);
             if (!first.isEmpty()) {
               fillSliderImages(true, id, first);
             }
@@ -1902,8 +1743,8 @@ public class Tools_Image extends AndroidNonvisibleComponent
             Ids.setActive(Ids.SCROLL, id, false);
             Ids.unregister(Ids.SCROLL, id);
             String m = e.getMessage();
-            Shared.err(Tools_Image.this, "Scroll", id,
-                m == null ? "scroll gagal dibuat" : m);
+            Shared.err(Tools_Image.this, "ImageSlider", id,
+                m == null ? "slider gagal dibuat" : m);
           }
         }
       });
@@ -1911,7 +1752,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
       Ids.setActive(Ids.SCROLL, id, false);
       Ids.unregister(Ids.SCROLL, id);
       String m = e.getMessage();
-      Shared.err(this, "Scroll", id, m == null ? "scroll gagal dibuat" : m);
+      Shared.err(this, "ImageSlider", id, m == null ? "slider gagal dibuat" : m);
     }
   }
 
@@ -2210,8 +2051,8 @@ public class Tools_Image extends AndroidNonvisibleComponent
     }
   }
 
-  /** Ikuti index halaman terdekat saat scroll bebas (TANPA menggerakkan scroll):
-   *  SliderChanged + ingat-posisi + pompa preload tetap jalan. Dipakai scroll bebas. */
+  /** Ikuti index halaman terdekat saat slider bebas (TANPA menggerakkan slider):
+   *  ImageSliderChanged + ingat-posisi + pompa preload tetap jalan. Dipakai slider bebas. */
   private void trackSliderIndex(boolean isScroll, int id) {
     Slider s;
     synchronized (viewLock) {
@@ -2252,7 +2093,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
     }
   }
 
-  /** Tetapkan index + tembak event/efeknya (tanpa scroll). Dipakai goToLocked + tracker. */
+  /** Tetapkan index + tembak event/efeknya (tanpa slider). Dipakai goToLocked + tracker. */
   private void commitSliderIndex(Slider s, boolean isScroll, int id, int target) {
     try {
       if (target != s.index) {
@@ -2307,31 +2148,6 @@ public class Tools_Image extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "SET: isi slider ber-id dengan daftar gambar "
-      + "(list teks: path file/asset, URL http, atau base64 — sama fleksibelnya "
-      + "dengan ShowImage; path dipakai bila item kosong). TANPA batas jumlah. "
-      + "Ukuran wadah & mode fit ikut saat pembuatan slider. Mode jendela "
-      + "(SetSliderPreload): halaman dibuat dulu, decode-nya menyusul otomatis. "
-      + "URL diunduh sekali lalu di-cache (tak perlu unduh ulang). "
-      + "List kosong / slider tidak ada = ErrorOccurred. Gagal via ErrorOccurred.")
-  public void SetSliderImages(final int sliderId,
-      final Object paths) {
-    final List<String> list = toStrList(paths);
-    if (list.isEmpty()) {
-      Shared.err(this, "Slider", sliderId, "list gambar kosong");
-      return;
-    }
-    Slider s;
-    synchronized (viewLock) {
-      s = sliders.get(Integer.valueOf(sliderId));
-    }
-    if (s == null) {
-      Shared.err(this, "Slider", sliderId, "slider tidak ada");
-      return;
-    }
-    final List<String> use = new ArrayList<String>(list);
-    fillSliderImages(false, sliderId, use);
-  }
 
   private void fillSliderImages(final boolean isScroll, final int sliderId, final List<String> use) {
     AsynchUtil.runAsynchronously(new Runnable() {
@@ -2452,298 +2268,6 @@ public class Tools_Image extends AndroidNonvisibleComponent
     });
   }
 
-  @SimpleFunction(description = "CALL: geser slider ke halaman berikut (berputar). "
-      + "Memicu SliderChanged bila halaman berubah.")
-  public void SliderNext(final int sliderId) {
-    slideTo(false, sliderId, 1, false);
-  }
-
-  @SimpleFunction(description = "CALL: geser slider ke halaman sebelum (berputar). "
-      + "Memicu SliderChanged bila halaman berubah.")
-  public void SliderPrevious(final int sliderId) {
-    slideTo(false, sliderId, -1, false);
-  }
-
-  @SimpleFunction(description = "SET: lompat ke halaman index (INGAT: 0 = pertama, "
-      + "bukan 1). Memicu SliderChanged bila halaman berubah.")
-  public void SetSliderGoTo(final int sliderId, final int index) {
-    Slider s;
-    synchronized (viewLock) {
-      s = sliders.get(Integer.valueOf(sliderId));
-    }
-    if (s == null) {
-      Shared.err(this, "Slider", sliderId, "slider tidak ada");
-      return;
-    }
-    final Slider fS = s;
-    try {
-      form.runOnUiThread(new Runnable() {
-        public void run() {
-          goToLocked(false, fS, sliderId, index, true);
-        }
-      });
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
-
-  @SimpleFunction(description = "SET: tampil/sembunyi slider ber-id yang SUDAH "
-      + "aktif. false = GONE (hilang total; wadah MIT bisa diisi konten lain "
-      + "tanpa ketimpa, tanpa bikin layout baru). Sukses diam; id tidak ada "
-      + "via ErrorOccurred.")
-  public void SetSliderVisible(final int sliderId, final boolean visible) {
-    try {
-      form.runOnUiThread(new Runnable() {
-        public void run() {
-          try {
-            Slider s;
-            synchronized (viewLock) {
-              s = sliders.get(Integer.valueOf(sliderId));
-            }
-            if (s == null || s.root == null) {
-              Shared.err(Tools_Image.this, "Slider", sliderId, "slider tidak ada");
-              return;
-            }
-            s.root.setVisibility(visible ? View.VISIBLE : View.GONE);
-          } catch (Exception e) {
-            String m = e.getMessage();
-            Shared.err(Tools_Image.this, "Slider", sliderId,
-                m == null ? "visible gagal" : m);
-          }
-        }
-      });
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
-
-  @SimpleFunction(description = "SET: ubah ukuran WADAH slider ber-id yang SUDAH "
-      + "aktif (angka MIT: -2 = isi penuh, -1 = otomatis, positif = pixel). "
-      + "Isi tiap halaman menyesuaikan ulang. Sukses diam; id tidak ada via "
-      + "ErrorOccurred.")
-  public void SetSliderSize(final int sliderId, final int width,
-      final int height) {
-    try {
-      form.runOnUiThread(new Runnable() {
-        public void run() {
-          try {
-            Slider s;
-            synchronized (viewLock) {
-              s = sliders.get(Integer.valueOf(sliderId));
-            }
-            if (s == null || s.root == null) {
-              Shared.err(Tools_Image.this, "Slider", sliderId, "slider tidak ada");
-              return;
-            }
-            s.width = mitToAndroidSize(width);
-            s.height = mitToAndroidSize(height);
-            ViewGroup.LayoutParams lp = s.root.getLayoutParams();
-            if (lp == null) {
-              lp = new ViewGroup.LayoutParams(s.width, s.height);
-            } else {
-              lp.width = s.width;
-              lp.height = s.height;
-            }
-            s.root.setLayoutParams(lp);
-            final Slider fS = s;
-            s.root.post(new Runnable() {
-              public void run() {
-                sizeSliderPages(fS);
-              }
-            });
-          } catch (Exception e) {
-            String m = e.getMessage();
-            Shared.err(Tools_Image.this, "Slider", sliderId,
-                m == null ? "size gagal" : m);
-          }
-        }
-      });
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
-
-  @SimpleFunction(description = "SET: mode pas slider ber-id yang SUDAH aktif. "
-      + "fit true = tiap gambar muat penuh di halamannya (tidak kepotong); "
-      + "false = penuhi halaman (bisa kepotong). Sukses diam; id tidak ada via "
-      + "ErrorOccurred.")
-  public void SetSliderFit(final int sliderId, final boolean fit) {
-    try {
-      form.runOnUiThread(new Runnable() {
-        public void run() {
-          try {
-            Slider s;
-            synchronized (viewLock) {
-              s = sliders.get(Integer.valueOf(sliderId));
-            }
-            if (s == null) {
-              Shared.err(Tools_Image.this, "Slider", sliderId, "slider tidak ada");
-              return;
-            }
-            s.fit = fit;
-            for (int i = 0; i < s.pages.size(); i = i + 1) {
-              ImageView iv = s.pages.get(i);
-              if (iv == null) {
-                continue;
-              }
-              iv.setScaleType(fit ? ImageView.ScaleType.FIT_CENTER
-                  : ImageView.ScaleType.CENTER_CROP);
-              iv.setAdjustViewBounds(fit);
-            }
-          } catch (Exception e) {
-            String m = e.getMessage();
-            Shared.err(Tools_Image.this, "Slider", sliderId,
-                m == null ? "fit gagal" : m);
-          }
-        }
-      });
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
-
-  @SimpleFunction(description = "SET: jarak antar halaman slider ber-id (pixel; "
-      + "0 = rapat). Horizontal = jarak kiri-kanan, vertikal = jarak atas-bawah. "
-      + "Paging geser ikut menyesuaikan. Area sela transparan (wadah di belakangnya "
-      + "yang terlihat). Sukses diam; id tidak ada via ErrorOccurred.")
-  public void SetSliderSpacing(final int sliderId, final int spacingPx) {
-    try {
-      form.runOnUiThread(new Runnable() {
-        public void run() {
-          try {
-            Slider s;
-            synchronized (viewLock) {
-              s = sliders.get(Integer.valueOf(sliderId));
-            }
-            if (s == null) {
-              Shared.err(Tools_Image.this, "Slider", sliderId, "slider tidak ada");
-              return;
-            }
-            int gap = Math.max(0, spacingPx);
-            s.spacingPx = gap;
-            for (int i = 0; i < s.pages.size(); i = i + 1) {
-              View p = s.pages.get(i);
-              if (p == null) {
-                continue;
-              }
-              ViewGroup.LayoutParams lp = p.getLayoutParams();
-              if (lp instanceof ViewGroup.MarginLayoutParams) {
-                ViewGroup.MarginLayoutParams mlp =
-                    (ViewGroup.MarginLayoutParams) lp;
-                if (s.horizontal) {
-                  mlp.leftMargin = i > 0 ? gap : 0;
-                } else {
-                  mlp.topMargin = i > 0 ? gap : 0;
-                }
-                p.setLayoutParams(mlp);
-              }
-            }
-          } catch (Exception e) {
-            String m = e.getMessage();
-            Shared.err(Tools_Image.this, "Slider", sliderId,
-                m == null ? "spacing gagal" : m);
-          }
-        }
-      });
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
-
-  @SimpleFunction(description = "SET: pilih/fokus halaman slider (0 = pertama). "
-      + "Yang terpilih = berbayang + layar digeser ke sana (SliderChanged ikut "
-      + "menembak). -1 = lepas pilihan. Di luar rentang via ErrorOccurred. "
-      + "Dipakai misal thumbnail ditekan -> tampilkan di ShowImage + fokus di sini.")
-  public void SetSliderSelected(final int sliderId, final int index) {
-    try {
-      form.runOnUiThread(new Runnable() {
-        public void run() {
-          try {
-            Slider s;
-            synchronized (viewLock) {
-              s = sliders.get(Integer.valueOf(sliderId));
-            }
-            if (s == null) {
-              Shared.err(Tools_Image.this, "Slider", sliderId, "slider tidak ada");
-              return;
-            }
-            int n = s.pages.size();
-            if (index < -1 || index >= n) {
-              Shared.err(Tools_Image.this, "Slider", sliderId, "index di luar "
-                  + "0.." + (n - 1) + " (atau -1 pelepas)");
-              return;
-            }
-            s.selected = index;
-            applySliderSelection(s);
-            if (index >= 0) {
-              goToLocked(false, s, sliderId, index, true);
-            }
-          } catch (Exception e) {
-            String m = e.getMessage();
-            Shared.err(Tools_Image.this, "Slider", sliderId,
-                m == null ? "select gagal" : m);
-          }
-        }
-      });
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
-
-  @SimpleFunction(description = "SET: mode hemat RAM slider (jendela preload). "
-      + "jumlah = tetangga yang ikut di-decode di sekitar halaman aktif "
-      + "(mis. 5 = aktif±5); sisanya dilepas dari RAM (byte-nya tetap aman di "
-      + "cache disk, muat ulang murah). Pompa OTOMATIS tiap geser/GoTo/Next/"
-      + "Previous/Selected/autoplay. 0 = mati (semua decode sekaligus seperti "
-      + "dulu; hati-hati OOM bila puluhan gambar besar). Sukses diam; id tidak "
-      + "ada via ErrorOccurred.")
-  public void SetSliderPreload(final int sliderId, final int jumlah) {
-    try {
-      form.runOnUiThread(new Runnable() {
-        public void run() {
-          try {
-            Slider s;
-            synchronized (viewLock) {
-              s = sliders.get(Integer.valueOf(sliderId));
-            }
-            if (s == null) {
-              Shared.err(Tools_Image.this, "Slider", sliderId, "slider tidak ada");
-              return;
-            }
-            int n = jumlah;
-            if (n < 0) {
-              n = 0;
-            }
-            s.preloadN = n;
-            pumpSliderRange(false, sliderId, n == 0);
-          } catch (Exception e) {
-            String m = e.getMessage();
-            Shared.err(Tools_Image.this, "Slider", sliderId,
-                m == null ? "preload gagal" : m);
-          }
-        }
-      });
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
-
-  @SimpleFunction(description = "SET: ingat posisi slider (true = tiap pindah "
-      + "halaman, index disimpan; habis isi slider otomatis lompat ke simpanan). "
-      + "Hanya index yang persist (panggil tiap launch); daftar gambar tetap "
-      + "dari SetSliderImages. Sukses diam; id tidak ada via ErrorOccurred.")
-  public void SetSliderRememberPosition(final int sliderId,
-      final boolean remember) {
-    Slider s;
-    synchronized (viewLock) {
-      s = sliders.get(Integer.valueOf(sliderId));
-    }
-    if (s == null) {
-      Shared.err(this, "Slider", sliderId, "slider tidak ada");
-      return;
-    }
-    s.rememberPos = remember;
-  }
 
   private void slideTo(final boolean isScroll, final int sliderId, final int delta, final boolean silent) {
     Slider s;
@@ -2767,81 +2291,20 @@ public class Tools_Image extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "SET: Auto-putar slider tiap intervalMs "
-      + "(0 = mati). Tiap putaran memicu SliderChanged.")
-  public void SetSliderAutoPlay(final int sliderId, final long intervalMs) {
-    Slider s;
-    synchronized (viewLock) {
-      s = sliders.get(Integer.valueOf(sliderId));
-    }
-    if (s == null) {
-      Shared.err(this, "Slider", sliderId, "slider tidak ada");
-      return;
-    }
-    final Slider fS = s;
-    final int fId = sliderId;
-    try {
-      form.runOnUiThread(new Runnable() {
-        public void run() {
-          try {
-            if (fS.auto != null && fS.autoTask != null) {
-              fS.auto.removeCallbacks(fS.autoTask);
-              fS.autoTask = null;
-            }
-            fS.interval = intervalMs;
-            if (intervalMs > 0) {
-              if (fS.auto == null) {
-                fS.auto = new Handler();
-              }
-              fS.autoTask = new Runnable() {
-                public void run() {
-                  try {
-                    Slider cur;
-                    synchronized (viewLock) {
-                      cur = sliders.get(Integer.valueOf(fId));
-                    }
-                    if (cur == null || cur != fS) {
-                      return;
-                    }
-                    if (!cur.pages.isEmpty()) {
-                      int t = (cur.index + 1) % cur.pages.size();
-                      goToLocked(false, cur, fId, t, true);
-                    }
-                    if (fS.autoTask != null && fS.interval > 0) {
-                      fS.auto.postDelayed(fS.autoTask, fS.interval);
-                    }
-                  } catch (Exception e) {
-                    // abaikan
-                  }
-                }
-              };
-              fS.auto.postDelayed(fS.autoTask, intervalMs);
-            }
-          } catch (Exception e) {
-            String m = e.getMessage();
-            Shared.err(Tools_Image.this, "Slider", fId,
-                m == null ? "autoplay gagal" : m);
-          }
-        }
-      });
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
 
   // ================= SCROLL: aksi (navigasi + isi + tampilan) =================
 
-  @SimpleFunction(description = "SET: isi scroll ber-id dengan daftar gambar "
+  @SimpleFunction(description = "SET: isi slider ber-id dengan daftar gambar "
       + "(list teks: path file/asset, URL http, atau base64 — sama fleksibelnya "
-      + "dengan ShowImage; path dipakai bila item kosong). TANPA batas jumlah. "
-      + "Ukuran wadah & mode fit ikut saat pembuatan scroll. Mode jendela "
-      + "(SetScrollPreload): halaman dibuat dulu, decode-nya menyusul otomatis. "
+      + "dengan CreateImage; path dipakai bila item kosong). TANPA batas jumlah. "
+      + "Ukuran wadah & mode fit ikut saat pembuatan slider. Mode jendela "
+      + "(SetImageSliderPreload): halaman dibuat dulu, decode-nya menyusul otomatis. "
       + "URL diunduh sekali lalu di-cache (tak perlu unduh ulang). "
-      + "List kosong / scroll tidak ada = ErrorOccurred.")
-  public void SetScrollImages(final int scrollId, final Object paths) {
+      + "List kosong / slider tidak ada = ErrorOccurred.")
+  public void SetImageSliderImages(final int scrollId, final Object paths) {
     final List<String> list = toStrList(paths);
     if (list.isEmpty()) {
-      Shared.err(this, "Scroll", scrollId, "list gambar kosong");
+      Shared.err(this, "ImageSlider", scrollId, "list gambar kosong");
       return;
     }
     Slider s;
@@ -2849,41 +2312,45 @@ public class Tools_Image extends AndroidNonvisibleComponent
       s = scrolls.get(Integer.valueOf(scrollId));
     }
     if (s == null) {
-      Shared.err(this, "Scroll", scrollId, "scroll tidak ada");
+      Shared.err(this, "ImageSlider", scrollId, "slider tidak ada");
       return;
     }
     final List<String> use = new ArrayList<String>(list);
+    Ids.setCurrent(Ids.SCROLL, scrollId);
     fillSliderImages(true, scrollId, use);
   }
 
-  @SimpleFunction(description = "CALL: geser scroll ke halaman berikut (berputar). "
-      + "Memicu ScrollChanged bila halaman berubah.")
-  public void ScrollNext(final int scrollId) {
+  @SimpleFunction(description = "CALL: geser slider ke halaman berikut (berputar). "
+      + "Memicu ImageSliderChanged bila halaman berubah.")
+  public void ImageSliderNext(final int scrollId) {
+    Ids.setCurrent(Ids.SCROLL, scrollId);
     slideTo(true, scrollId, 1, false);
   }
 
-  @SimpleFunction(description = "CALL: geser scroll ke halaman sebelum (berputar). "
-      + "Memicu ScrollChanged bila halaman berubah.")
-  public void ScrollPrevious(final int scrollId) {
+  @SimpleFunction(description = "CALL: geser slider ke halaman sebelum (berputar). "
+      + "Memicu ImageSliderChanged bila halaman berubah.")
+  public void ImageSliderPrevious(final int scrollId) {
+    Ids.setCurrent(Ids.SCROLL, scrollId);
     slideTo(true, scrollId, -1, false);
   }
 
-  @SimpleFunction(description = "SET: lompat ke halaman index (INGAT: 0 = pertama, "
-      + "bukan 1). Memicu ScrollChanged bila halaman berubah.")
-  public void SetScrollGoTo(final int scrollId, final int index) {
+  @SimpleFunction(description = "SET: lompat ke halaman index (1-based; "
+      + "dijepit 1..jumlah gambar). Memicu ImageSliderChanged bila halaman berubah.")
+  public void SetImageSliderGoTo(final int scrollId, final int index) {
     Slider s;
     synchronized (viewLock) {
       s = scrolls.get(Integer.valueOf(scrollId));
     }
     if (s == null) {
-      Shared.err(this, "Scroll", scrollId, "scroll tidak ada");
+      Shared.err(this, "ImageSlider", scrollId, "slider tidak ada");
       return;
     }
     final Slider fS = s;
     try {
       form.runOnUiThread(new Runnable() {
         public void run() {
-          goToLocked(true, fS, scrollId, index, true);
+          Ids.setCurrent(Ids.SCROLL, scrollId);
+          goToLocked(true, fS, scrollId, index - 1, true);
         }
       });
     } catch (Exception e) {
@@ -2891,11 +2358,11 @@ public class Tools_Image extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "SET: tampil/sembunyi scroll ber-id yang SUDAH "
+  @SimpleFunction(description = "SET: tampil/sembunyi slider ber-id yang SUDAH "
       + "aktif. false = GONE (hilang total; wadah MIT bisa diisi konten lain "
       + "tanpa ketimpa, tanpa bikin layout baru). Sukses diam; id tidak ada "
       + "via ErrorOccurred.")
-  public void SetScrollVisible(final int scrollId, final boolean visible) {
+  public void SetImageSliderVisible(final int scrollId, final boolean visible) {
     try {
       form.runOnUiThread(new Runnable() {
         public void run() {
@@ -2905,13 +2372,13 @@ public class Tools_Image extends AndroidNonvisibleComponent
               s = scrolls.get(Integer.valueOf(scrollId));
             }
             if (s == null || s.root == null) {
-              Shared.err(Tools_Image.this, "Scroll", scrollId, "scroll tidak ada");
+              Shared.err(Tools_Image.this, "ImageSlider", scrollId, "slider tidak ada");
               return;
             }
             s.root.setVisibility(visible ? View.VISIBLE : View.GONE);
           } catch (Exception e) {
             String m = e.getMessage();
-            Shared.err(Tools_Image.this, "Scroll", scrollId,
+            Shared.err(Tools_Image.this, "ImageSlider", scrollId,
                 m == null ? "visible gagal" : m);
           }
         }
@@ -2921,12 +2388,12 @@ public class Tools_Image extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "SET: ubah ukuran WADAH scroll ber-id yang SUDAH "
+  @SimpleFunction(description = "SET: ubah ukuran WADAH slider ber-id yang SUDAH "
       + "aktif (angka MIT: -2 = isi penuh, -1 = otomatis, positif = pixel). "
       + "Isi tiap halaman menyesuaikan ulang. Sukses diam; id tidak ada via "
       + "ErrorOccurred.")
-  public void SetScrollSize(final int scrollId, final int width,
-      final int height) {
+  public void SetImageSliderSize(final int scrollId, final int height,
+      final int width) {
     try {
       form.runOnUiThread(new Runnable() {
         public void run() {
@@ -2936,7 +2403,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
               s = scrolls.get(Integer.valueOf(scrollId));
             }
             if (s == null || s.root == null) {
-              Shared.err(Tools_Image.this, "Scroll", scrollId, "scroll tidak ada");
+              Shared.err(Tools_Image.this, "ImageSlider", scrollId, "slider tidak ada");
               return;
             }
             s.width = mitToAndroidSize(width);
@@ -2957,7 +2424,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
             });
           } catch (Exception e) {
             String m = e.getMessage();
-            Shared.err(Tools_Image.this, "Scroll", scrollId,
+            Shared.err(Tools_Image.this, "ImageSlider", scrollId,
                 m == null ? "size gagal" : m);
           }
         }
@@ -2967,11 +2434,11 @@ public class Tools_Image extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "SET: mode pas scroll ber-id yang SUDAH aktif. "
+  @SimpleFunction(description = "SET: mode pas slider ber-id yang SUDAH aktif. "
       + "fit true = tiap gambar muat penuh di halamannya (tidak kepotong); "
       + "false = penuhi halaman (bisa kepotong). Sukses diam; id tidak ada via "
       + "ErrorOccurred.")
-  public void SetScrollFit(final int scrollId, final boolean fit) {
+  public void SetImageSliderFit(final int scrollId, final boolean fit) {
     try {
       form.runOnUiThread(new Runnable() {
         public void run() {
@@ -2981,7 +2448,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
               s = scrolls.get(Integer.valueOf(scrollId));
             }
             if (s == null) {
-              Shared.err(Tools_Image.this, "Scroll", scrollId, "scroll tidak ada");
+              Shared.err(Tools_Image.this, "ImageSlider", scrollId, "slider tidak ada");
               return;
             }
             s.fit = fit;
@@ -2996,7 +2463,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
             }
           } catch (Exception e) {
             String m = e.getMessage();
-            Shared.err(Tools_Image.this, "Scroll", scrollId,
+            Shared.err(Tools_Image.this, "ImageSlider", scrollId,
                 m == null ? "fit gagal" : m);
           }
         }
@@ -3006,11 +2473,11 @@ public class Tools_Image extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "SET: jarak antar halaman scroll ber-id (pixel; "
+  @SimpleFunction(description = "SET: jarak antar halaman slider ber-id (pixel; "
       + "0 = rapat). Horizontal = jarak kiri-kanan, vertikal = jarak atas-bawah. "
       + "Lompat GoTo ikut menyesuaikan. Area sela transparan (wadah di belakangnya "
       + "yang terlihat). Sukses diam; id tidak ada via ErrorOccurred.")
-  public void SetScrollSpacing(final int scrollId, final int spacingPx) {
+  public void SetImageSliderSpacing(final int scrollId, final int spacingPx) {
     try {
       form.runOnUiThread(new Runnable() {
         public void run() {
@@ -3020,7 +2487,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
               s = scrolls.get(Integer.valueOf(scrollId));
             }
             if (s == null) {
-              Shared.err(Tools_Image.this, "Scroll", scrollId, "scroll tidak ada");
+              Shared.err(Tools_Image.this, "ImageSlider", scrollId, "slider tidak ada");
               return;
             }
             int gap = Math.max(0, spacingPx);
@@ -3044,7 +2511,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
             }
           } catch (Exception e) {
             String m = e.getMessage();
-            Shared.err(Tools_Image.this, "Scroll", scrollId,
+            Shared.err(Tools_Image.this, "ImageSlider", scrollId,
                 m == null ? "spacing gagal" : m);
           }
         }
@@ -3054,54 +2521,15 @@ public class Tools_Image extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "SET: pilih/fokus halaman scroll (0 = pertama). "
-      + "Yang terpilih = berbayang + layar digeser ke sana (ScrollChanged ikut "
-      + "menembak). -1 = lepas pilihan. Di luar rentang via ErrorOccurred. "
-      + "Dipakai misal thumbnail ditekan -> tampilkan di ShowImage + fokus di sini.")
-  public void SetScrollSelected(final int scrollId, final int index) {
-    try {
-      form.runOnUiThread(new Runnable() {
-        public void run() {
-          try {
-            Slider s;
-            synchronized (viewLock) {
-              s = scrolls.get(Integer.valueOf(scrollId));
-            }
-            if (s == null) {
-              Shared.err(Tools_Image.this, "Scroll", scrollId, "scroll tidak ada");
-              return;
-            }
-            int n = s.pages.size();
-            if (index < -1 || index >= n) {
-              Shared.err(Tools_Image.this, "Scroll", scrollId, "index di luar "
-                  + "0.." + (n - 1) + " (atau -1 pelepas)");
-              return;
-            }
-            s.selected = index;
-            applySliderSelection(s);
-            if (index >= 0) {
-              goToLocked(true, s, scrollId, index, true);
-            }
-          } catch (Exception e) {
-            String m = e.getMessage();
-            Shared.err(Tools_Image.this, "Scroll", scrollId,
-                m == null ? "select gagal" : m);
-          }
-        }
-      });
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
 
-  @SimpleFunction(description = "SET: mode hemat RAM scroll (jendela preload). "
+  @SimpleFunction(description = "SET: mode hemat RAM slider (jendela preload). "
       + "jumlah = tetangga yang ikut di-decode di sekitar halaman aktif "
       + "(mis. 5 = aktif±5); sisanya dilepas dari RAM (byte-nya tetap aman di "
       + "cache disk, muat ulang murah). Pompa OTOMATIS tiap geser/GoTo/Next/"
       + "Previous/Selected/autoplay. 0 = mati (semua decode sekaligus seperti "
       + "dulu; hati-hati OOM bila puluhan gambar besar). Sukses diam; id tidak "
       + "ada via ErrorOccurred.")
-  public void SetScrollPreload(final int scrollId, final int jumlah) {
+  public void SetImageSliderPreload(final int scrollId, final int jumlah) {
     try {
       form.runOnUiThread(new Runnable() {
         public void run() {
@@ -3111,7 +2539,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
               s = scrolls.get(Integer.valueOf(scrollId));
             }
             if (s == null) {
-              Shared.err(Tools_Image.this, "Scroll", scrollId, "scroll tidak ada");
+              Shared.err(Tools_Image.this, "ImageSlider", scrollId, "slider tidak ada");
               return;
             }
             int n = jumlah;
@@ -3122,7 +2550,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
             pumpSliderRange(true, scrollId, n == 0);
           } catch (Exception e) {
             String m = e.getMessage();
-            Shared.err(Tools_Image.this, "Scroll", scrollId,
+            Shared.err(Tools_Image.this, "ImageSlider", scrollId,
                 m == null ? "preload gagal" : m);
           }
         }
@@ -3132,32 +2560,32 @@ public class Tools_Image extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "SET: ingat posisi scroll (true = tiap pindah "
-      + "halaman, index disimpan; habis isi scroll otomatis lompat ke simpanan). "
+  @SimpleFunction(description = "SET: ingat posisi slider (true = tiap pindah "
+      + "halaman, index disimpan; habis isi slider otomatis lompat ke simpanan). "
       + "Hanya index yang persist (panggil tiap launch); daftar gambar tetap "
-      + "dari SetScrollImages. Sukses diam; id tidak ada via ErrorOccurred.")
-  public void SetScrollRememberPosition(final int scrollId,
+      + "dari SetImageSliderImages. Sukses diam; id tidak ada via ErrorOccurred.")
+  public void SetImageSliderRememberPosition(final int scrollId,
       final boolean remember) {
     Slider s;
     synchronized (viewLock) {
       s = scrolls.get(Integer.valueOf(scrollId));
     }
     if (s == null) {
-      Shared.err(this, "Scroll", scrollId, "scroll tidak ada");
+      Shared.err(this, "ImageSlider", scrollId, "slider tidak ada");
       return;
     }
     s.rememberPos = remember;
   }
 
-  @SimpleFunction(description = "SET: Auto-putar scroll tiap intervalMs "
-      + "(0 = mati). Tiap putaran memicu ScrollChanged.")
-  public void SetScrollAutoPlay(final int scrollId, final long intervalMs) {
+  @SimpleFunction(description = "SET: Auto-putar slider tiap intervalMs "
+      + "(0 = mati). Tiap putaran memicu ImageSliderChanged.")
+  public void SetImageSliderAutoPlay(final int scrollId, final long intervalMs) {
     Slider s;
     synchronized (viewLock) {
       s = scrolls.get(Integer.valueOf(scrollId));
     }
     if (s == null) {
-      Shared.err(this, "Scroll", scrollId, "scroll tidak ada");
+      Shared.err(this, "ImageSlider", scrollId, "slider tidak ada");
       return;
     }
     final Slider fS = s;
@@ -3201,7 +2629,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
             }
           } catch (Exception e) {
             String m = e.getMessage();
-            Shared.err(Tools_Image.this, "Scroll", fId,
+            Shared.err(Tools_Image.this, "ImageSlider", fId,
                 m == null ? "autoplay gagal" : m);
           }
         }
@@ -3211,278 +2639,130 @@ public class Tools_Image extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "Fallback polling untuk event SliderChanged: "
-      + "index halaman aktif (INGAT: 0 = pertama, bukan 1). -1 bila slider tidak ada.")
-  public int GetSliderIndex(int sliderId) {
+
+  // ================= SCROLL: baca status =================
+
+  @SimpleFunction(description = "Fallback polling untuk event ImageSliderChanged: "
+      + "index halaman aktif (1-based; dijepit). 0 bila slider tidak ada/kosong.")
+  public int GetImageSliderIndex(int scrollId) {
     synchronized (viewLock) {
-      Slider s = sliders.get(Integer.valueOf(sliderId));
-      return s == null ? -1 : s.index;
+      Slider s = scrolls.get(Integer.valueOf(scrollId));
+      return s == null || s.pages.isEmpty() ? 0 : s.index + 1;
     }
   }
 
   @SimpleFunction(description = "Jumlah halaman slider ber-id (0 bila slider tidak ada).")
-  public int GetSliderCount(int sliderId) {
+  public int GetImageSliderCount(int scrollId) {
     synchronized (viewLock) {
-      Slider s = sliders.get(Integer.valueOf(sliderId));
+      Slider s = scrolls.get(Integer.valueOf(scrollId));
       return s == null ? 0 : s.pages.size();
     }
   }
 
   @SimpleFunction(description = "Lebar WADAH slider ber-id (angka MIT: -2 = isi "
-      + "penuh, -1 = otomatis, positif = pixel). -1 bila slider tidak ada. "
-      + "Pasangan SetSliderSize.")
-  public int GetSliderWidth(int sliderId) {
+      + "penuh, -1 = otomatis, positif = pixel). 0 bila slider tidak ada. "
+      + "Pasangan SetImageSliderSize.")
+  public int GetImageSliderWidth(int scrollId) {
     synchronized (viewLock) {
-      Slider s = sliders.get(Integer.valueOf(sliderId));
-      return s == null ? -1 : androidToMitSize(s.width);
+      Slider s = scrolls.get(Integer.valueOf(scrollId));
+      return s == null ? 0 : androidToMitSize(s.width);
     }
   }
 
   @SimpleFunction(description = "Tinggi WADAH slider ber-id (angka MIT: -2 = isi "
-      + "penuh, -1 = otomatis, positif = pixel). -1 bila slider tidak ada. "
-      + "Pasangan SetSliderSize.")
-  public int GetSliderHeight(int sliderId) {
+      + "penuh, -1 = otomatis, positif = pixel). 0 bila slider tidak ada. "
+      + "Pasangan SetImageSliderSize.")
+  public int GetImageSliderHeight(int scrollId) {
     synchronized (viewLock) {
-      Slider s = sliders.get(Integer.valueOf(sliderId));
-      return s == null ? -1 : androidToMitSize(s.height);
+      Slider s = scrolls.get(Integer.valueOf(scrollId));
+      return s == null ? 0 : androidToMitSize(s.height);
     }
   }
 
   @SimpleFunction(description = "Mode pas slider ber-id (true = muat penuh; false "
-      + "= penuhi halaman / slider tidak ada). Pasangan SetSliderFit.")
-  public boolean IsSliderFit(int sliderId) {
+      + "= penuhi halaman / slider tidak ada). Pasangan SetImageSliderFit.")
+  public boolean IsImageSliderFit(int scrollId) {
     synchronized (viewLock) {
-      Slider s = sliders.get(Integer.valueOf(sliderId));
+      Slider s = scrolls.get(Integer.valueOf(scrollId));
       return s != null && s.fit;
     }
   }
 
-  @SimpleFunction(description = "Jarak antar halaman slider ber-id (pixel; -1 bila "
-      + "slider tidak ada). Pasangan SetSliderSpacing.")
-  public int GetSliderSpacing(int sliderId) {
+  @SimpleFunction(description = "Jarak antar halaman slider ber-id (pixel; 0 bila "
+      + "slider tidak ada). Pasangan SetImageSliderSpacing.")
+  public int GetImageSliderSpacing(int scrollId) {
     synchronized (viewLock) {
-      Slider s = sliders.get(Integer.valueOf(sliderId));
+      Slider s = scrolls.get(Integer.valueOf(scrollId));
       return s == null ? -1 : s.spacingPx;
     }
   }
 
   @SimpleFunction(description = "True bila slider ber-id tampil (visible). False "
-      + "bila GONE / tidak ada. Pasangan SetSliderVisible.")
-  public boolean IsSliderVisible(int sliderId) {
+      + "bila GONE / tidak ada. Pasangan SetImageSliderVisible.")
+  public boolean IsImageSliderVisible(int scrollId) {
     synchronized (viewLock) {
-      Slider s = sliders.get(Integer.valueOf(sliderId));
+      Slider s = scrolls.get(Integer.valueOf(scrollId));
       return s != null && s.root != null
           && s.root.getVisibility() == View.VISIBLE;
     }
   }
 
-  @SimpleFunction(description = "Index halaman slider yang terpilih/fokus "
-      + "(-1 = tidak ada pilihan / slider tidak ada). Pasangan SetSliderSelected.")
-  public int GetSliderSelected(int sliderId) {
-    synchronized (viewLock) {
-      Slider s = sliders.get(Integer.valueOf(sliderId));
-      if (s == null || s.selected < 0 || s.selected >= s.pages.size()) {
-        return -1;
-      }
-      return s.selected;
-    }
-  }
 
   @SimpleFunction(description = "Sumber gambar halaman slider (path/URL/base64 "
       + "seperti saat dimasukkan; \"\" bila slider/index tidak ada). Pasangan "
-      + "SliderClicked: dari index yang ditekan ambil sumbernya untuk "
-      + "ditampilkan di ShowImage (SetImageSource).")
-  public String GetSliderImage(int sliderId, int index) {
+      + "ImageSliderClicked: dari index yang ditekan ambil sumbernya untuk "
+      + "ditampilkan di CreateImage (SetImageSource).")
+  public String GetImageSliderImage(int scrollId, int index) {
     synchronized (viewLock) {
-      Slider s = sliders.get(Integer.valueOf(sliderId));
-      if (s == null || index < 0 || index >= s.sources.size()) {
+      Slider s = scrolls.get(Integer.valueOf(scrollId));
+      if (s == null || index < 1 || index > s.sources.size()) {
         return "";
       }
-      String v = s.sources.get(index);
+      String v = s.sources.get(index - 1);
       return v == null ? "" : v;
     }
   }
 
   @SimpleFunction(description = "Jumlah gambar yang GAGAL dimuat pada pengisian "
       + "slider terakhir (mode jendela: terakumulasi tiap halaman dimuat; 0 = "
-      + "semua ok / slider tidak ada). Pasangan GetSliderCount.")
-  public int GetSliderFailed(int sliderId) {
+      + "semua ok / slider tidak ada). Pasangan GetImageSliderCount.")
+  public int GetImageSliderFailed(int scrollId) {
     synchronized (viewLock) {
-      Slider s = sliders.get(Integer.valueOf(sliderId));
+      Slider s = scrolls.get(Integer.valueOf(scrollId));
       return s == null ? 0 : s.lastFail;
     }
   }
 
   @SimpleFunction(description = "Jendela preload slider (tetangga aktif±N; 0 = "
-      + "mati/semua sekaligus; -1 bila slider tidak ada). Pasangan SetSliderPreload.")
-  public int GetSliderPreload(int sliderId) {
+      + "mati/semua sekaligus; -1 bila slider tidak ada). Pasangan SetImageSliderPreload.")
+  public int GetImageSliderPreload(int scrollId) {
     synchronized (viewLock) {
-      Slider s = sliders.get(Integer.valueOf(sliderId));
+      Slider s = scrolls.get(Integer.valueOf(scrollId));
       return s == null ? -1 : s.preloadN;
     }
   }
 
   @SimpleFunction(description = "True bila slider mengingat posisi (index "
-      + "persist). False bila mati / tidak ada. Pasangan SetSliderRememberPosition.")
-  public boolean IsSliderRememberPosition(int sliderId) {
+      + "persist). False bila mati / tidak ada. Pasangan SetImageSliderRememberPosition.")
+  public boolean IsImageSliderRememberPosition(int scrollId) {
     synchronized (viewLock) {
-      Slider s = sliders.get(Integer.valueOf(sliderId));
+      Slider s = scrolls.get(Integer.valueOf(scrollId));
       return s != null && s.rememberPos;
     }
   }
 
   @SimpleFunction(description = "True bila autoplay slider ber-id sedang jalan "
       + "(interval > 0 dan belum dimatikan).")
-  public boolean IsSliderAutoPlay(int sliderId) {
+  public boolean IsImageSliderAutoPlay(int scrollId) {
     synchronized (viewLock) {
-      Slider s = sliders.get(Integer.valueOf(sliderId));
+      Slider s = scrolls.get(Integer.valueOf(scrollId));
       return s != null && s.autoTask != null && s.interval > 0;
     }
   }
 
   @SimpleFunction(description = "Interval autoplay slider ber-id (milidetik; "
       + "0 = mati / slider tidak ada).")
-  public long GetSliderInterval(int sliderId) {
-    synchronized (viewLock) {
-      Slider s = sliders.get(Integer.valueOf(sliderId));
-      return s == null ? 0L : s.interval;
-    }
-  }
-
-  // ================= SCROLL: baca status =================
-
-  @SimpleFunction(description = "Fallback polling untuk event ScrollChanged: "
-      + "index halaman aktif (INGAT: 0 = pertama, bukan 1). -1 bila scroll tidak ada.")
-  public int GetScrollIndex(int scrollId) {
-    synchronized (viewLock) {
-      Slider s = scrolls.get(Integer.valueOf(scrollId));
-      return s == null ? -1 : s.index;
-    }
-  }
-
-  @SimpleFunction(description = "Jumlah halaman scroll ber-id (0 bila scroll tidak ada).")
-  public int GetScrollCount(int scrollId) {
-    synchronized (viewLock) {
-      Slider s = scrolls.get(Integer.valueOf(scrollId));
-      return s == null ? 0 : s.pages.size();
-    }
-  }
-
-  @SimpleFunction(description = "Lebar WADAH scroll ber-id (angka MIT: -2 = isi "
-      + "penuh, -1 = otomatis, positif = pixel). -1 bila scroll tidak ada. "
-      + "Pasangan SetScrollSize.")
-  public int GetScrollWidth(int scrollId) {
-    synchronized (viewLock) {
-      Slider s = scrolls.get(Integer.valueOf(scrollId));
-      return s == null ? -1 : androidToMitSize(s.width);
-    }
-  }
-
-  @SimpleFunction(description = "Tinggi WADAH scroll ber-id (angka MIT: -2 = isi "
-      + "penuh, -1 = otomatis, positif = pixel). -1 bila scroll tidak ada. "
-      + "Pasangan SetScrollSize.")
-  public int GetScrollHeight(int scrollId) {
-    synchronized (viewLock) {
-      Slider s = scrolls.get(Integer.valueOf(scrollId));
-      return s == null ? -1 : androidToMitSize(s.height);
-    }
-  }
-
-  @SimpleFunction(description = "Mode pas scroll ber-id (true = muat penuh; false "
-      + "= penuhi halaman / scroll tidak ada). Pasangan SetScrollFit.")
-  public boolean IsScrollFit(int scrollId) {
-    synchronized (viewLock) {
-      Slider s = scrolls.get(Integer.valueOf(scrollId));
-      return s != null && s.fit;
-    }
-  }
-
-  @SimpleFunction(description = "Jarak antar halaman scroll ber-id (pixel; -1 bila "
-      + "scroll tidak ada). Pasangan SetScrollSpacing.")
-  public int GetScrollSpacing(int scrollId) {
-    synchronized (viewLock) {
-      Slider s = scrolls.get(Integer.valueOf(scrollId));
-      return s == null ? -1 : s.spacingPx;
-    }
-  }
-
-  @SimpleFunction(description = "True bila scroll ber-id tampil (visible). False "
-      + "bila GONE / tidak ada. Pasangan SetScrollVisible.")
-  public boolean IsScrollVisible(int scrollId) {
-    synchronized (viewLock) {
-      Slider s = scrolls.get(Integer.valueOf(scrollId));
-      return s != null && s.root != null
-          && s.root.getVisibility() == View.VISIBLE;
-    }
-  }
-
-  @SimpleFunction(description = "Index halaman scroll yang terpilih/fokus "
-      + "(-1 = tidak ada pilihan / scroll tidak ada). Pasangan SetScrollSelected.")
-  public int GetScrollSelected(int scrollId) {
-    synchronized (viewLock) {
-      Slider s = scrolls.get(Integer.valueOf(scrollId));
-      if (s == null || s.selected < 0 || s.selected >= s.pages.size()) {
-        return -1;
-      }
-      return s.selected;
-    }
-  }
-
-  @SimpleFunction(description = "Sumber gambar halaman scroll (path/URL/base64 "
-      + "seperti saat dimasukkan; \"\" bila scroll/index tidak ada). Pasangan "
-      + "ScrollClicked: dari index yang ditekan ambil sumbernya untuk "
-      + "ditampilkan di ShowImage (SetImageSource).")
-  public String GetScrollImage(int scrollId, int index) {
-    synchronized (viewLock) {
-      Slider s = scrolls.get(Integer.valueOf(scrollId));
-      if (s == null || index < 0 || index >= s.sources.size()) {
-        return "";
-      }
-      String v = s.sources.get(index);
-      return v == null ? "" : v;
-    }
-  }
-
-  @SimpleFunction(description = "Jumlah gambar yang GAGAL dimuat pada pengisian "
-      + "scroll terakhir (mode jendela: terakumulasi tiap halaman dimuat; 0 = "
-      + "semua ok / scroll tidak ada). Pasangan GetScrollCount.")
-  public int GetScrollFailed(int scrollId) {
-    synchronized (viewLock) {
-      Slider s = scrolls.get(Integer.valueOf(scrollId));
-      return s == null ? 0 : s.lastFail;
-    }
-  }
-
-  @SimpleFunction(description = "Jendela preload scroll (tetangga aktif±N; 0 = "
-      + "mati/semua sekaligus; -1 bila scroll tidak ada). Pasangan SetScrollPreload.")
-  public int GetScrollPreload(int scrollId) {
-    synchronized (viewLock) {
-      Slider s = scrolls.get(Integer.valueOf(scrollId));
-      return s == null ? -1 : s.preloadN;
-    }
-  }
-
-  @SimpleFunction(description = "True bila scroll mengingat posisi (index "
-      + "persist). False bila mati / tidak ada. Pasangan SetScrollRememberPosition.")
-  public boolean IsScrollRememberPosition(int scrollId) {
-    synchronized (viewLock) {
-      Slider s = scrolls.get(Integer.valueOf(scrollId));
-      return s != null && s.rememberPos;
-    }
-  }
-
-  @SimpleFunction(description = "True bila autoplay scroll ber-id sedang jalan "
-      + "(interval > 0 dan belum dimatikan).")
-  public boolean IsScrollAutoPlay(int scrollId) {
-    synchronized (viewLock) {
-      Slider s = scrolls.get(Integer.valueOf(scrollId));
-      return s != null && s.autoTask != null && s.interval > 0;
-    }
-  }
-
-  @SimpleFunction(description = "Interval autoplay scroll ber-id (milidetik; "
-      + "0 = mati / scroll tidak ada).")
-  public long GetScrollInterval(int scrollId) {
+  public long GetImageSliderInterval(int scrollId) {
     synchronized (viewLock) {
       Slider s = scrolls.get(Integer.valueOf(scrollId));
       return s == null ? 0L : s.interval;
@@ -3534,53 +2814,28 @@ public class Tools_Image extends AndroidNonvisibleComponent
 
   // ================= ID =================
 
-  @SimpleFunction(description = "Buat id gambar unik baru (Number, siap pakai ke ShowImage).")
-  public int CreateImageId() {
-    int id = Ids.createFor(Ids.IMAGE);
-    if (id < 1) {
-      Shared.err(this, "Image", 0, "gagal buat id");
-    }
-    return id;
-  }
 
   @SimpleFunction(description = "Semua id gambar yang pernah dibuat (URUT "
       + "PEMBUATAN, index 1 = pertama dibuat). Termasuk yang loading/"
-      + "tersembunyi; beda dengan GetActiveImageIds yang HANYA terdaftar aktif.")
-  public List<Integer> GetImageIds() {
+      + "tersembunyi.")
+  public List<Integer> GetListUniqueIdsImage() {
     return Ids.idsOf(Ids.IMAGE);
   }
 
-  @SimpleFunction(description = "Jumlah gambar ber-id yang sedang tampil "
-      + "(0 bila tidak ada).")
-  public int GetImageCount() {
-    synchronized (viewLock) {
-      return views.size();
-    }
-  }
-
-  @SimpleFunction(description = "Id gambar yang terdaftar (URUT PEMBUATAN). "
-      + "Termasuk yang loading/tersembunyi; kecuali yang sudah di-Remove.")
-  public List<Integer> GetActiveImageIds() {
-    return Ids.activeIdsOf(Ids.IMAGE);
-  }
 
   @SimpleFunction(description = "Id gambar yang terakhir dibuat/di-start. -1 bila kosong.")
-  public int CurrentImageId() {
+  public int GetCurrentActiveIdImage() {
     return Ids.currentOf(Ids.IMAGE);
   }
 
   @SimpleFunction(description = "Id index 1 = PERTAMA DIBUAT. -1 bila kosong.")
-  public int GetFirstImageId() {
+  public int GetFirstUniqueIdImage() {
     return Ids.firstOf(Ids.IMAGE);
   }
 
-  @SimpleFunction(description = "Id TERAKHIR DIBUAT. -1 bila kosong.")
-  public int GetLastImageId() {
-    return Ids.lastOf(Ids.IMAGE);
-  }
 
   @SimpleFunction(description = "Id yang dibuat TEPAT SEBELUM id ini. -1 bila tidak ada.")
-  public int GetPreviousImageId(int id) {
+  public int GetPreviousUniqueIdImage(int id) {
     return Ids.previousOf(Ids.IMAGE, id);
   }
 
@@ -3595,125 +2850,54 @@ public class Tools_Image extends AndroidNonvisibleComponent
     clearStatic(id);
   }
 
-  @SimpleFunction(description = "Buat id slider unik baru (Number, siap pakai "
-      + "ke CreateImageSlider).")
-  public int CreateSliderId() {
-    int id = Ids.createFor(Ids.SLIDER);
-    if (id < 1) {
-      Shared.err(this, "Slider", 0, "gagal buat id");
-    }
-    return id;
-  }
-
-  @SimpleFunction(description = "Semua id slider (URUT PEMBUATAN, "
-      + "index 1 = pertama dibuat).")
-  public List<Integer> GetSliderIds() {
-    return Ids.idsOf(Ids.SLIDER);
-  }
-
-  @SimpleFunction(description = "Id slider yang terdaftar (URUT PEMBUATAN). "
-      + "Kecuali yang sudah di-Remove.")
-  public List<Integer> GetActiveSliderIds() {
-    return Ids.activeIdsOf(Ids.SLIDER);
-  }
-
-  @SimpleFunction(description = "Id slider terakhir dibuat. -1 bila kosong.")
-  public int CurrentSliderId() {
-    return Ids.currentOf(Ids.SLIDER);
-  }
-
-  @SimpleFunction(description = "Id index 1 = PERTAMA DIBUAT. -1 bila kosong.")
-  public int GetFirstSliderId() {
-    return Ids.firstOf(Ids.SLIDER);
-  }
-
-  @SimpleFunction(description = "Id TERAKHIR DIBUAT. -1 bila kosong.")
-  public int GetLastSliderId() {
-    return Ids.lastOf(Ids.SLIDER);
-  }
-
-  @SimpleFunction(description = "Id yang dibuat TEPAT SEBELUM id ini. "
-      + "-1 bila tidak ada.")
-  public int GetPreviousSliderId(int id) {
-    return Ids.previousOf(Ids.SLIDER, id);
-  }
-
-  @SimpleFunction(description = "True bila id slider ini masih ada.")
-  public boolean IsSliderIdActive(int id) {
-    return Ids.isActive(Ids.SLIDER, id);
-  }
-
-  @SimpleFunction(description = "Hapus slider: lepas dari layout + lepas id "
-      + "(otomatis beres-beres, autoplay mati).")
-  public void RemoveSliderId(int sliderId) {
-    clearSliderStatic(sliderId);
-  }
 
   // ================= SCROLL: keluarga id sendiri (beda dari slider) =================
 
-  @SimpleFunction(description = "Buat id scroll unik baru (Number, siap pakai "
-      + "ke CreateImageScroll).")
-  public int CreateScrollId() {
-    int id = Ids.createFor(Ids.SCROLL);
-    if (id < 1) {
-      Shared.err(this, "Scroll", 0, "gagal buat id");
-    }
-    return id;
-  }
 
-  @SimpleFunction(description = "Semua id scroll (URUT PEMBUATAN, "
+  @SimpleFunction(description = "Semua id slider (URUT PEMBUATAN, "
       + "index 1 = pertama dibuat).")
-  public List<Integer> GetScrollIds() {
+  public List<Integer> GetListUniqueIdsImageSlider() {
     return Ids.idsOf(Ids.SCROLL);
   }
 
-  @SimpleFunction(description = "Id scroll yang terdaftar (URUT PEMBUATAN). "
-      + "Kecuali yang sudah di-Remove.")
-  public List<Integer> GetActiveScrollIds() {
-    return Ids.activeIdsOf(Ids.SCROLL);
-  }
 
-  @SimpleFunction(description = "Id scroll terakhir dibuat. -1 bila kosong.")
-  public int CurrentScrollId() {
+  @SimpleFunction(description = "Id slider terakhir dibuat. -1 bila kosong.")
+  public int GetCurrentActiveIdImageSlider() {
     return Ids.currentOf(Ids.SCROLL);
   }
 
   @SimpleFunction(description = "Id index 1 = PERTAMA DIBUAT. -1 bila kosong.")
-  public int GetFirstScrollId() {
+  public int GetFirstUniqueIdImageSlider() {
     return Ids.firstOf(Ids.SCROLL);
   }
 
-  @SimpleFunction(description = "Id TERAKHIR DIBUAT. -1 bila kosong.")
-  public int GetLastScrollId() {
-    return Ids.lastOf(Ids.SCROLL);
-  }
 
   @SimpleFunction(description = "Id yang dibuat TEPAT SEBELUM id ini. "
       + "-1 bila tidak ada.")
-  public int GetPreviousScrollId(int id) {
+  public int GetPreviousUniqueIdImageSlider(int id) {
     return Ids.previousOf(Ids.SCROLL, id);
   }
 
-  @SimpleFunction(description = "True bila id scroll ini masih ada.")
-  public boolean IsScrollIdActive(int id) {
+  @SimpleFunction(description = "True bila id slider ini masih ada.")
+  public boolean IsImageSliderIdActive(int id) {
     return Ids.isActive(Ids.SCROLL, id);
   }
 
-  @SimpleFunction(description = "Hapus scroll: lepas dari layout + lepas id "
-      + "(otomatis beres-beres, autoplay mati, listener scroll dilepas).")
-  public void RemoveScrollId(int scrollId) {
+  @SimpleFunction(description = "Hapus slider: lepas dari layout + lepas id "
+      + "(otomatis beres-beres, autoplay mati, listener slider dilepas).")
+  public void RemoveImageSliderId(int scrollId) {
     clearScrollStatic(scrollId);
   }
 
   @SimpleFunction(description = "Fallback polling untuk event ErrorOccurred: "
-      + "pesan error terakhir operasi ini (colok OpImage/OpSlider/OpScroll/OpBase64; "
+      + "pesan error terakhir operasi ini (colok OpImage/OpImageSlider/OpBase64; "
       + "kosong bila belum ada).")
   public String LastError(String operation) {
     return Shared.lastError(operation);
   }
 
   @SimpleFunction(description = "Fallback polling untuk event "
-      + "AfterPictureBase64Ready: path gambar terakhir yang jadi "
+      + "PictureFileReady: path gambar terakhir yang jadi "
       + "(kosong bila belum ada).")
   public String GetLastPicturePath() {
     synchronized (viewLock) {
@@ -3723,13 +2907,13 @@ public class Tools_Image extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "CALL: decode base64 jadi gambar di cache "
       + "(file lama otomatis dibatasi 20 terbaru). Path hasil langsung bisa "
-      + "dipasang ke Image.Picture. Hasil lewat AfterPictureBase64Ready. "
+      + "dipasang ke Image.Picture. Hasil lewat PictureFileReady. "
       + "Satu proses per saat: panggilan kedua saat sibuk = DITOLAK "
-      + "(AfterPictureBase64Ready success=false + ErrorOccurred).")
+      + "(PictureFileReady success=false + ErrorOccurred).")
   public void Base64ToPicture(final String base64) {
     if (!Shared.claimSlot("b64pic")) {
       Shared.err(this, "Base64", 0, "masih ada proses gambar berjalan");
-      AfterPictureBase64Ready(false, "", "", "masih ada proses gambar berjalan");
+      PictureFileReady(false, "", "", "masih ada proses gambar berjalan");
       return;
     }
     final String b64 = base64 == null ? "" : base64;
@@ -3797,7 +2981,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
                   lastPicturePath = fPath;
                 }
               }
-              AfterPictureBase64Ready(fOk, fPath, fName, fMsg);
+              PictureFileReady(fOk, fPath, fName, fMsg);
             }
           });
         } catch (Exception e) {
@@ -3806,7 +2990,73 @@ public class Tools_Image extends AndroidNonvisibleComponent
               lastPicturePath = fPath;
             }
           }
-          AfterPictureBase64Ready(fOk, fPath, fName, fMsg);
+          PictureFileReady(fOk, fPath, fName, fMsg);
+        }
+        if (!fOk) {
+          Shared.err(Tools_Image.this, "Base64", 0, fMsg);
+        }
+      }
+    });
+  }
+
+  @SimpleFunction(description = "CALL: baca berkas gambar dan kembalikan teks "
+      + "base64-nya lewat PictureBase64Ready. Satu proses per saat bersama "
+      + "Base64ToPicture: panggilan saat sibuk ditolak (PictureBase64Ready "
+      + "success=false + ErrorOccurred).")
+  public void PictureToBase64(final String path) {
+    if (!Shared.claimSlot("b64pic")) {
+      Shared.err(this, "Base64", 0, "masih ada proses gambar berjalan");
+      PictureBase64Ready(false, "", path == null ? "" : path,
+          "masih ada proses gambar berjalan");
+      return;
+    }
+    final String fPath = path == null ? "" : path;
+    AsynchUtil.runAsynchronously(new Runnable() {
+      public void run() {
+        boolean ok = false;
+        String outB64 = "";
+        String msg = "";
+        try {
+          File f = Shared.resolveRooted(fPath);
+          if (f == null || !f.exists()) {
+            msg = "berkas tidak ada";
+          } else {
+            FileInputStream fin = new FileInputStream(f);
+            byte[] data;
+            try {
+              data = Shared.readAll(fin);
+            } finally {
+              try {
+                fin.close();
+              } catch (Exception e) {
+                // abaikan
+              }
+            }
+            if (data == null || data.length == 0) {
+              msg = "berkas kosong";
+            } else {
+              outB64 = Base64.encodeToString(data, Base64.DEFAULT);
+              ok = true;
+              msg = "OK";
+            }
+          }
+        } catch (Exception e) {
+          String m = e.getMessage();
+          msg = m == null ? "berkas gagal dibaca" : m;
+        } finally {
+          Shared.releaseSlot("b64pic");
+        }
+        final boolean fOk = ok;
+        final String fB64 = outB64;
+        final String fMsg = msg;
+        try {
+          form.runOnUiThread(new Runnable() {
+            public void run() {
+              PictureBase64Ready(fOk, fB64, fPath, fMsg);
+            }
+          });
+        } catch (Exception e) {
+          PictureBase64Ready(fOk, fB64, fPath, fMsg);
         }
         if (!fOk) {
           Shared.err(Tools_Image.this, "Base64", 0, fMsg);
@@ -3849,7 +3099,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "SET: hapus SEMUA cache unduhan URL gambar "
-      + "(hemat unduh-ulang; batas atur via SetImageCacheMaxMB, terlama "
+      + "(hemat unduh-ulang; batas atur via ImageCacheMaxMB, terlama "
       + "terhapus otomatis). Pakai ini "
       + "bila gambar URL berubah tapi alamatnya sama (paksa unduh baru). "
       + "Sukses diam; gagal via ErrorOccurred.")
@@ -3896,9 +3146,10 @@ public class Tools_Image extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "Batas cache unduhan URL gambar sekarang (MB, "
-      + "default 80).")
-  public int GetImageCacheMaxMB() {
+  @SimpleProperty(description = "Batas cache unduhan URL gambar sekarang (MB, "
+      + "default 80). Pasangan tulis ImageCacheMaxMB.",
+      category = PropertyCategory.BEHAVIOR)
+  public int ImageCacheMaxMB() {
     try {
       return (int) (imgCacheMaxBytes / (1024L * 1024L));
     } catch (Exception e) {
@@ -3908,7 +3159,7 @@ public class Tools_Image extends AndroidNonvisibleComponent
 
   // ================= EVENTS =================
 
-  @SimpleEvent(description = "Hasil ShowImage/SetImageSource: gambar ber-id tampil. "
+  @SimpleEvent(description = "Hasil CreateImage/SetImageSource: gambar ber-id tampil. "
       + "id + path YANG JADI (URL/base64/content -> file cache; asset/file -> path itu; "
       + "penting untuk simpan/bagi gambar).")
   public void ImageShown(int id, String path) {
@@ -3932,43 +3183,24 @@ public class Tools_Image extends AndroidNonvisibleComponent
         new Float(scale));
   }
 
-  @SimpleEvent(description = "Slider jadi: id slider + arah (true = kanan-kiri).")
-  public void SliderCreated(int sliderId, boolean horizontal) {
-    Shared.fire(this, "SliderCreated", Integer.valueOf(sliderId),
+
+  @SimpleEvent(description = "ImageSlider jadi: id slider + arah (true = kanan-kiri).")
+  public void ImageSliderCreated(int scrollId, boolean horizontal) {
+    Shared.fire(this, "ImageSliderCreated", Integer.valueOf(scrollId),
         Boolean.valueOf(horizontal));
   }
 
   @SimpleEvent(description = "Halaman slider pindah: id slider + index "
-      + "(INGAT: 0 = pertama, bukan 1). Dipicu geser manual, GoTo/Next/Previous, "
-      + "dan autoplay. Fallback: GetSliderIndex.")
-  public void SliderChanged(int sliderId, int index) {
-    Shared.fire(this, "SliderChanged",
-        Integer.valueOf(sliderId), Integer.valueOf(index));
-  }
-
-  @SimpleEvent(description = "Halaman slider di-klik: id slider + index (0 = pertama).")
-  public void SliderClicked(int sliderId, int index) {
-    Shared.fire(this, "SliderClicked",
-        Integer.valueOf(sliderId), Integer.valueOf(index));
-  }
-
-  @SimpleEvent(description = "Scroll jadi: id scroll + arah (true = kanan-kiri).")
-  public void ScrollCreated(int scrollId, boolean horizontal) {
-    Shared.fire(this, "ScrollCreated", Integer.valueOf(scrollId),
-        Boolean.valueOf(horizontal));
-  }
-
-  @SimpleEvent(description = "Halaman scroll pindah: id scroll + index "
-      + "(INGAT: 0 = pertama, bukan 1). Dipicu scroll bebas, GoTo/Next/Previous, "
-      + "dan autoplay. Fallback: GetScrollIndex.")
-  public void ScrollChanged(int scrollId, int index) {
-    Shared.fire(this, "ScrollChanged",
+      + "(1-based; dijepit). Dipicu geser bebas, GoTo/Next/Previous, "
+      + "dan autoplay. Fallback: GetImageSliderIndex.")
+  public void ImageSliderChanged(int scrollId, int index) {
+    Shared.fire(this, "ImageSliderChanged",
         Integer.valueOf(scrollId), Integer.valueOf(index));
   }
 
-  @SimpleEvent(description = "Halaman scroll di-klik: id scroll + index (0 = pertama).")
-  public void ScrollClicked(int scrollId, int index) {
-    Shared.fire(this, "ScrollClicked",
+  @SimpleEvent(description = "Halaman slider di-klik: id slider + index (1-based).")
+  public void ImageSliderClicked(int scrollId, int index) {
+    Shared.fire(this, "ImageSliderClicked",
         Integer.valueOf(scrollId), Integer.valueOf(index));
   }
 
@@ -3980,13 +3212,20 @@ public class Tools_Image extends AndroidNonvisibleComponent
 
   @SimpleEvent(description = "Hasil Base64ToPicture: success pertama, path absolut "
       + "(cache), fileName paling belakang. Path siap ke Image.Picture.")
-  public void AfterPictureBase64Ready(boolean success, String path,
+  public void PictureFileReady(boolean success, String path,
       String fileName, String message) {
-    Shared.fire(this, "AfterPictureBase64Ready", Boolean.valueOf(success), path, fileName, message);
+    Shared.fire(this, "PictureFileReady", Boolean.valueOf(success), path, fileName, message);
+  }
+
+  @SimpleEvent(description = "Hasil PictureToBase64: success pertama, teks "
+      + "base64, path asal, message.")
+  public void PictureBase64Ready(boolean success, String base64,
+      String path, String message) {
+    Shared.fire(this, "PictureBase64Ready", Boolean.valueOf(success), base64, path, message);
   }
 
   @SimpleEvent(description = "SATU-SATUNYA error Tools_Image. component = nama operasi "
-      + "(bandingkan dengan blok OpImage/OpSlider/OpScroll/OpBase64; cth: if component = OpSlider "
+      + "(bandingkan dengan blok OpImage/OpImageSlider/OpBase64; cth: if component = OpImageSlider "
       + "berarti error slider). id = id terkait (0 bila umum: Base64/id-pool).")
   public void ErrorOccurred(String component, int id, String message) {
     Shared.fire(this, "ErrorOccurred",
@@ -3996,18 +3235,12 @@ public class Tools_Image extends AndroidNonvisibleComponent
   // ================= OP =================
 
   @SimpleProperty(description = "Nama operasi Slider (untuk if di ErrorOccurred: "
-      + "cth if component = OpSlider berarti error slider).",
+      + "cth if component = OpImageSlider berarti error slider).",
       category = PropertyCategory.BEHAVIOR)
-  public String OpSlider() {
-    return "Slider";
+  public String OpImageSlider() {
+    return "ImageSlider";
   }
 
-  @SimpleProperty(description = "Nama operasi Scroll (untuk if di ErrorOccurred: "
-      + "cth if component = OpScroll berarti error scroll).",
-      category = PropertyCategory.BEHAVIOR)
-  public String OpScroll() {
-    return "Scroll";
-  }
 
   @SimpleProperty(description = "Nama operasi Image (untuk if di ErrorOccurred: "
       + "cth if component = OpImage berarti error gambar).",

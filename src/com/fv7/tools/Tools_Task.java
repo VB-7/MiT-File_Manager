@@ -1,18 +1,18 @@
 package com.fv7.tools;
 
 import android.app.Activity;
-import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.provider.Settings;
 
 import com.google.appinventor.components.annotations.DesignerComponent;
 import com.google.appinventor.components.annotations.PropertyCategory;
@@ -20,37 +20,34 @@ import com.google.appinventor.components.annotations.SimpleEvent;
 import com.google.appinventor.components.annotations.SimpleFunction;
 import com.google.appinventor.components.annotations.SimpleObject;
 import com.google.appinventor.components.annotations.SimpleProperty;
+import com.google.appinventor.components.annotations.UsesBroadcastReceivers;
 import com.google.appinventor.components.annotations.UsesPermissions;
+import com.google.appinventor.components.annotations.androidmanifest.ActionElement;
+import com.google.appinventor.components.annotations.androidmanifest.IntentFilterElement;
+import com.google.appinventor.components.annotations.androidmanifest.ReceiverElement;
 import com.google.appinventor.components.common.ComponentCategory;
 import com.google.appinventor.components.runtime.AndroidNonvisibleComponent;
 import com.google.appinventor.components.runtime.ComponentContainer;
-import com.google.appinventor.components.runtime.EventDispatcher;
 import com.google.appinventor.components.runtime.OnDestroyListener;
 
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 @DesignerComponent(
-    version = 29,
-    description = "Tools_Task: penjadwal full-stack ber-id. Tugas dalam-aplikasi "
-        + "(sekali/berulang/terjadwal) + alarm sistem via AlarmManager (buka "
-        + "aplikasi saat bunyi) + notifikasi ongoing + wake-lock + variabel/extra "
-        + "per tugas + persistensi alarm. Gudang Var/Extra tinggal di sini karena "
-        + "tersimpan di HP (survive reboot) + terbaca saat alarm menyalakan aplikasi. "
-        + "Id dikelola CreateTaskId. Tanpa Service/receiver khusus (aman "
-        + "manifest, lolos Play). Setiap event ada fallback polling "
-        + "(GetTaskStatus/Result/Progress, GetAlarmInfo, CheckStartupAlarm). "
-        + "List id URUT PEMBUATAN. WAJIB di Screen.Initialize: CheckStartupAlarm "
-        + "lalu RestoreAlarms (alarm TIDAK hidup sendiri habis reboot). DENAH "
-        + "BERHENTI: jeda sementara -> PauseTask; batalkan jadwal tapi alarm "
-        + "tetap -> CancelTask; cabut alarm tapi jadwal tetap -> CancelAlarm; "
-        + "buang selamanya -> RemoveTaskId. Konvensi awalan: Is = boolean (colok ke "
-        + "if), Call = async + hasil lewat event, Set = tanpa feedback sukses "
-        + "(gagal via ErrorOccurred), Get = nilai balik sinkron.",
+    version = 1,
+    description = "Tools_Task V2: penjadwal ber-id tiga keluarga. Tugas "
+        + "dalam-aplikasi (sekali jalan, berulang, pada epoch) hidup selama "
+        + "proses berjalan; job persisten lintas proses dan boot dengan "
+        + "constraint; alarm sistem persisten yang pulih otomatis saat boot "
+        + "dan saat paket diganti. Id bebas dari CreateUniqueId Tools_Base "
+        + "dan terpisah per keluarga. Payload teks diteruskan apa adanya; "
+        + "data kompleks lewat JSON Tools_Base. Kegagalan penjadwalan "
+        + "dilaporkan lewat ErrorOccurred; status akhir selalu bisa "
+        + "dibaca lewat blok Get bila event terlewat.",
     category = ComponentCategory.EXTENSION,
     nonVisible = true,
     androidMinSdk = 21,
@@ -61,67 +58,76 @@ import java.util.Set;
     "android.permission.RECEIVE_BOOT_COMPLETED",
     "android.permission.SCHEDULE_EXACT_ALARM",
     "android.permission.POST_NOTIFICATIONS"})
+@UsesBroadcastReceivers(receivers = {
+    @ReceiverElement(name = "com.fv7.tools.TaskBootReceiver",
+        exported = "true",
+        intentFilters = {
+            @IntentFilterElement(actionElements = {
+                @ActionElement(
+                    name = "android.intent.action.BOOT_COMPLETED"),
+                @ActionElement(
+                    name = "android.intent.action.MY_PACKAGE_REPLACED"),
+                @ActionElement(
+                    name = "android.intent.action.QUICKBOOT_POWERON") }) }),
+    @ReceiverElement(name = "com.fv7.tools.TaskAlarmReceiver",
+        exported = "false",
+        intentFilters = {
+            @IntentFilterElement(actionElements = {
+                @ActionElement(name = "com.fv7.tools.TASK_ALARM") }) }),
+    @ReceiverElement(name = "com.fv7.tools.TaskJobReceiver",
+        exported = "false",
+        intentFilters = {
+            @IntentFilterElement(actionElements = {
+                @ActionElement(name = "com.fv7.tools.TASK_JOB") }) }) })
 public class Tools_Task extends AndroidNonvisibleComponent
     implements OnDestroyListener {
 
-  private static final String PREFS = "Fv7ToolsTask";
   private static final String CHANNEL_ID = "tools_task_channel";
-  private static final long MIN_INTERVAL = 1000L;
+  private static final long MIN_ALARM_INTERVAL = 1000L;
+  private static final long MIN_JOB_INTERVAL = 900000L;
 
   private final Context context;
   private final Activity activity;
 
-  private static Tools_Task last = null;
+  private static volatile Tools_Task liveField = null;
   private static Handler mainHandler = null;
   private static final Object lock = new Object();
 
-  private static final class Task {
+  private static final HashMap<Integer, TaskRec> tasks =
+      new HashMap<Integer, TaskRec>();
+  private static final ArrayList<Integer> taskRegistry =
+      new ArrayList<Integer>();
+  private static final HashMap<Integer, HashMap<String, String>> extrasAll =
+      new HashMap<Integer, HashMap<String, String>>();
+
+  private static int lastFiredTaskId = 0;
+  private static String lastFiredPayload = "";
+  private static long lastFiredAt = 0;
+
+  private static PowerManager.WakeLock wakeLock = null;
+  private static final HashSet<Integer> shownNotifIds =
+      new HashSet<Integer>();
+
+  private static final class TaskRec {
     int id;
     String payload = "";
     String kind = "once";
-    long delay = 0;
-    long interval = 0;
-    int repeatCount = 1;
-    int tick = 0;
-    String status = "antri";
-    boolean success = false;
+    long delay;
+    long interval;
+    int repeatCount;
+    int tick;
+    String status = "pending";
+    boolean success;
     String message = "";
-    long nextFire = 0;
-    long lastTickAt = 0;
-    long remaining = 0;
-    boolean paused = false;
-    Runnable runner = null;
-    Map<String, String> extras = new HashMap<String, String>();
+    long scheduledAt;
+    long nextFire;
+    long remaining;
+    Runnable runner;
   }
 
-  private static final class AlarmSpec {
-    int id;
-    long epoch = 0;
-    long interval = 0;
-    String payload = "";
-    boolean exact = false;
+  static Tools_Task liveInstance() {
+    return liveField;
   }
-
-  private static final Map<Integer, Task> tasks = new HashMap<Integer, Task>();
-  private static final Map<Integer, AlarmSpec> alarms =
-      new HashMap<Integer, AlarmSpec>();
-  private static final Map<String, String> vars = new HashMap<String, String>();
-
-  private static int lastFiredTaskId = -1;
-  private static String lastFiredPayload = "";
-  private static long lastFiredAt = 0;
-  private static int lastDeliveredAlarmId = -1;
-
-  private static PowerManager.WakeLock wakeLock = null;
-
-  public Tools_Task(ComponentContainer container) {
-    super(container.$form());
-    this.context = container.$context();
-    this.activity = container.$context();
-    last = this;
-  }
-
-  // ================= internal =================
 
   private static Handler main() {
     synchronized (lock) {
@@ -136,197 +142,778 @@ public class Tools_Task extends AndroidNonvisibleComponent
     }
   }
 
-  private static void updateActive(int id) {
-    Ids.setActive(Ids.TASK, id, true);
-  }
-
-  private static SharedPreferences prefs(Context ctx) {
+  public Tools_Task(ComponentContainer container) {
+    super(container.$form());
+    this.context = container.$context();
+    this.activity = container.$context();
+    liveField = this;
     try {
-      return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+      TaskStore.restoreAll(context);
     } catch (Exception e) {
-      return null;
+      // abaikan: penjadwalan berikutnya tetap jalan
     }
-  }
-
-  private void persistAlarm(AlarmSpec a) {
     try {
-      SharedPreferences p = prefs(context);
-      if (p == null) {
-        return;
-      }
-      SharedPreferences.Editor e = p.edit();
-      e.putLong("epoch_" + a.id, a.epoch);
-      e.putLong("interval_" + a.id, a.interval);
-      e.putString("payload_" + a.id, a.payload == null ? "" : a.payload);
-      e.putBoolean("exact_" + a.id, a.exact);
-      Set<String> ids = new HashSet<String>();
-      try {
-        ids.addAll(p.getStringSet("alarm_ids", new HashSet<String>()));
-      } catch (Exception ex) {
-        // abaikan
-      }
-      ids.add(String.valueOf(a.id));
-      if (Build.VERSION.SDK_INT >= 11) {
-        e.putStringSet("alarm_ids", ids);
-      }
-      e.commit();
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
-
-  private void unpersistAlarm(int id) {
-    try {
-      SharedPreferences p = prefs(context);
-      if (p == null) {
-        return;
-      }
-      SharedPreferences.Editor e = p.edit();
-      e.remove("epoch_" + id);
-      e.remove("interval_" + id);
-      e.remove("payload_" + id);
-      e.remove("exact_" + id);
-      Set<String> ids = new HashSet<String>();
-      try {
-        ids.addAll(p.getStringSet("alarm_ids", new HashSet<String>()));
-      } catch (Exception ex) {
-        // abaikan
-      }
-      ids.remove(String.valueOf(id));
-      if (Build.VERSION.SDK_INT >= 11) {
-        e.putStringSet("alarm_ids", ids);
-      }
-      e.commit();
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
-
-  private AlarmManager alarmManager() {
-    try {
-      Object s = context.getSystemService(Context.ALARM_SERVICE);
-      if (s instanceof AlarmManager) {
-        return (AlarmManager) s;
-      }
-    } catch (Exception e) {
-      // abaikan
-    }
-    return null;
-  }
-
-  private PendingIntent pendingFor(int id, String payload) {
-    try {
-      Intent launch = null;
-      try {
-        launch = context.getPackageManager()
-            .getLaunchIntentForPackage(context.getPackageName());
-      } catch (Exception e) {
-        launch = null;
-      }
-      if (launch == null) {
-        launch = new Intent(context, activity.getClass());
-      }
-      launch.setAction("com.fv7.tools.TASK_ALARM_" + id);
-      launch.putExtra("taskId", id);
-      launch.putExtra("payload", payload == null ? "" : payload);
-      launch.putExtra("firedAt", System.currentTimeMillis());
-      launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-          | Intent.FLAG_ACTIVITY_SINGLE_TOP
-          | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-      int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-      if (Build.VERSION.SDK_INT >= 23) {
-        flags = flags | PendingIntent.FLAG_IMMUTABLE;
-      }
-      return PendingIntent.getActivity(context, id, launch, flags);
-    } catch (Exception e) {
-      return null;
-    }
-  }
-
-  private boolean armAlarm(AlarmSpec a) {
-    try {
-      AlarmManager am = alarmManager();
-      PendingIntent pi = pendingFor(a.id, a.payload);
-      if (am == null || pi == null) {
-        return false;
-      }
-      long now = System.currentTimeMillis();
-      if (a.interval > 0) {
-        long first = a.epoch <= 0 ? now + a.interval : a.epoch;
-        if (first < now) {
-          first = now + 1000;
+      ArrayList<Integer> withExtras =
+          TaskStore.allIdsWithExtras(context);
+      for (int i = 0; i < withExtras.size(); i = i + 1) {
+        int eid = withExtras.get(i).intValue();
+        HashMap<String, String> snap =
+            TaskStore.extrasSnapshot(context, eid);
+        if (snap == null || snap.isEmpty()) {
+          continue;
         }
-        if (Build.VERSION.SDK_INT >= 19) {
-          try {
-            am.setInexactRepeating(AlarmManager.RTC_WAKEUP, first,
-                Math.max(MIN_INTERVAL, a.interval), pi);
-          } catch (Exception e) {
-            am.setRepeating(AlarmManager.RTC_WAKEUP, first,
-                Math.max(MIN_INTERVAL, a.interval), pi);
+        synchronized (lock) {
+          HashMap<String, String> mine =
+              extrasAll.get(Integer.valueOf(eid));
+          if (mine == null) {
+            mine = new HashMap<String, String>();
+            extrasAll.put(Integer.valueOf(eid), mine);
           }
+          for (Map.Entry<String, String> en : snap.entrySet()) {
+            if (!mine.containsKey(en.getKey())) {
+              mine.put(en.getKey(), en.getValue());
+            }
+          }
+        }
+      }
+    } catch (Exception e) {
+      // abaikan
+    }
+    try {
+      Handler h = main();
+      if (h != null) {
+        h.postDelayed(new Runnable() {
+          public void run() {
+            drainInboxes();
+            int pending = -1;
+            try {
+              pending = TaskStore.takePendingRestore(context);
+            } catch (Exception e) {
+              pending = -1;
+            }
+            if (pending >= 0) {
+              AlarmsRestored(pending);
+            }
+          }
+        }, 600);
+      }
+    } catch (Exception e) {
+      // abaikan
+    }
+  }
+
+  public void onDestroy() {
+    if (liveField == this) {
+      liveField = null;
+    }
+  }
+
+  void drainInboxes() {
+    try {
+      ArrayList<TaskStore.AlarmInboxItem> items =
+          TaskStore.drainAlarmInbox(context);
+      for (int i = 0; i < items.size(); i = i + 1) {
+        TaskStore.AlarmInboxItem item = items.get(i);
+        AlarmFired(item.id, item.payload == null ? "" : item.payload);
+      }
+    } catch (Exception e) {
+      // abaikan
+    }
+    try {
+      ArrayList<TaskStore.JobInboxItem> items =
+          TaskStore.drainJobInbox(context);
+      for (int i = 0; i < items.size(); i = i + 1) {
+        TaskStore.JobInboxItem item = items.get(i);
+        String pay = item.payload == null ? "" : item.payload;
+        if (item.finished) {
+          JobFinished(item.id, item.success, pay,
+              item.message == null ? "" : item.message);
+          hideNotificationSilent(item.id);
         } else {
-          am.setRepeating(AlarmManager.RTC_WAKEUP, first,
-              Math.max(MIN_INTERVAL, a.interval), pi);
+          JobStarted(item.id, pay);
+        }
+      }
+    } catch (Exception e) {
+      // abaikan
+    }
+  }
+
+  void fireAlarmsRestored(int count) {
+    AlarmsRestored(count);
+  }
+
+  private static boolean isActiveStatus(String status) {
+    return "pending".equals(status) || "running".equals(status)
+        || "paused".equals(status);
+  }
+
+  private static Runnable createRunner(final TaskRec rec) {
+    return new Runnable() {
+      public void run() {
+        fireTaskStatic(rec);
+      }
+    };
+  }
+
+  private static void fireTaskStatic(TaskRec rec) {
+    boolean fireTick = false;
+    boolean fireDone = false;
+    boolean isRepeat = false;
+    long iv = 0;
+    int tickNow = 0;
+    int fid = rec.id;
+    String pay = "";
+    synchronized (lock) {
+      if (!"pending".equals(rec.status)) {
+        return;
+      }
+      pay = rec.payload == null ? "" : rec.payload;
+      isRepeat = "repeat".equals(rec.kind);
+      iv = rec.interval;
+      rec.status = "running";
+      long now = System.currentTimeMillis();
+      if (isRepeat) {
+        if (rec.repeatCount == 0) {
+          rec.status = "finished";
+          rec.success = true;
+          rec.message = "OK";
+          lastFiredTaskId = fid;
+          lastFiredPayload = pay;
+          lastFiredAt = now;
+          fireDone = true;
+        } else {
+          rec.tick = rec.tick + 1;
+          tickNow = rec.tick;
+          lastFiredTaskId = fid;
+          lastFiredPayload = pay;
+          lastFiredAt = now;
+          fireTick = true;
+          if (rec.repeatCount > 0 && rec.tick >= rec.repeatCount) {
+            rec.status = "finished";
+            rec.success = true;
+            rec.message = "OK";
+            fireDone = true;
+          } else {
+            rec.status = "pending";
+            rec.nextFire = now + rec.interval;
+          }
         }
       } else {
-        long at = a.epoch <= 0 ? now + 1000 : a.epoch;
-        if (at < now) {
-          at = now + 500;
-        }
-        boolean wantExact = a.exact && canExact();
-        if (wantExact) {
-          if (Build.VERSION.SDK_INT >= 23) {
-            try {
-              am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
-            } catch (Exception e) {
-              am.setExact(AlarmManager.RTC_WAKEUP, at, pi);
-            }
-          } else if (Build.VERSION.SDK_INT >= 19) {
-            am.setExact(AlarmManager.RTC_WAKEUP, at, pi);
-          } else {
-            am.set(AlarmManager.RTC_WAKEUP, at, pi);
-          }
-        } else {
-          if (Build.VERSION.SDK_INT >= 23) {
-            try {
-              am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
-            } catch (Exception e) {
-              am.set(AlarmManager.RTC_WAKEUP, at, pi);
-            }
-          } else {
-            am.set(AlarmManager.RTC_WAKEUP, at, pi);
-          }
-        }
+        rec.tick = 1;
+        rec.status = "finished";
+        rec.success = true;
+        rec.message = "OK";
+        lastFiredTaskId = fid;
+        lastFiredPayload = pay;
+        lastFiredAt = now;
+        fireDone = true;
       }
-      return true;
-    } catch (SecurityException se) {
-      Shared.err(this, "Alarm", a.id, "izin alarm exact belum diberikan");
-      return false;
-    } catch (Exception e) {
-      String m = e.getMessage();
-      Shared.err(this, "Alarm", a.id, m == null ? "alarm gagal" : m);
-      return false;
+    }
+    Tools_Task inst = liveField;
+    if (inst != null) {
+      if (fireTick) {
+        inst.TaskTick(fid, tickNow, pay);
+      }
+      if (fireDone) {
+        inst.TaskFinished(fid, true, pay, "OK");
+      }
+    }
+    if (!fireDone && isRepeat) {
+      try {
+        Handler h = main();
+        if (h != null && rec.runner != null) {
+          h.postDelayed(rec.runner, iv);
+        }
+      } catch (Exception e) {
+        // abaikan
+      }
     }
   }
 
-  private boolean canExact() {
-    try {
-      if (Build.VERSION.SDK_INT >= 31) {
-        AlarmManager am = alarmManager();
-        if (am != null) {
-          try {
-            return am.canScheduleExactAlarms();
-          } catch (Exception e) {
-            return false;
-          }
-        }
-        return false;
-      }
-      return true;
-    } catch (Exception e) {
+  private boolean scheduleKind(int id, String kind, long delay,
+      long interval, int repeatCount, String payload) {
+    if (id < 1) {
+      Shared.err(this, "Task", id,
+          "id harus >= 1 (pakai CreateUniqueId dari Tools_Base)");
       return false;
     }
+    long clampedDelay = Math.max(0, delay);
+    long clampedInterval =
+        "repeat".equals(kind) ? Math.max(1, interval) : 0;
+    int clampedCount = repeatCount < -1 ? -1 : repeatCount;
+    TaskRec rec = new TaskRec();
+    synchronized (lock) {
+      TaskRec old = tasks.get(Integer.valueOf(id));
+      if (old != null && isActiveStatus(old.status)) {
+        Shared.err(this, "Task", id, "ID " + id
+            + " masih aktif di keluarga Task (CancelTask dulu)");
+        return false;
+      }
+      if (old != null && mainHandler != null && old.runner != null) {
+        try {
+          mainHandler.removeCallbacks(old.runner);
+        } catch (Exception e) {
+          // abaikan
+        }
+      }
+      rec.id = id;
+      rec.kind = kind;
+      rec.payload = payload == null ? "" : payload;
+      rec.delay = clampedDelay;
+      rec.interval = clampedInterval;
+      rec.repeatCount = clampedCount;
+      rec.tick = 0;
+      rec.status = "pending";
+      rec.success = false;
+      rec.message = "";
+      rec.scheduledAt = System.currentTimeMillis();
+      rec.nextFire = rec.scheduledAt + clampedDelay;
+      rec.remaining = 0;
+      rec.runner = createRunner(rec);
+      tasks.put(Integer.valueOf(id), rec);
+      if (!taskRegistry.contains(Integer.valueOf(id))) {
+        taskRegistry.add(Integer.valueOf(id));
+      }
+    }
+    Handler h = main();
+    if (h == null) {
+      synchronized (lock) {
+        rec.status = "failed";
+        rec.message = "handler tidak ada";
+      }
+      Shared.err(this, "Task", id, "penjadwal tidak tersedia");
+      return false;
+    }
+    try {
+      h.postDelayed(rec.runner, clampedDelay);
+    } catch (Exception e) {
+      synchronized (lock) {
+        rec.status = "failed";
+        String m = e.getMessage();
+        rec.message = m == null ? "gagal menjadwalkan" : m;
+      }
+      Shared.err(this, "Task", id, "penjadwal tidak tersedia");
+      return false;
+    }
+    TaskStarted(id, rec.payload);
+    return true;
   }
+
+  // ================= registry tugas =================
+
+  @SimpleFunction(description = "Daftar semua id tugas terdaftar (termasuk "
+      + "yang sudah selesai) urut pendaftaran. Id tugas yang aktif saja "
+      + "disaring dengan IsTaskIdActive.")
+  public List<Integer> GetListTaskIds() {
+    synchronized (lock) {
+      return new ArrayList<Integer>(taskRegistry);
+    }
+  }
+
+  @SimpleFunction(description = "Id tugas pertama terdaftar; -1 bila "
+      + "belum ada.")
+  public int GetFirstTaskId() {
+    synchronized (lock) {
+      if (taskRegistry.isEmpty()) {
+        return -1;
+      }
+      return taskRegistry.get(0).intValue();
+    }
+  }
+
+  @SimpleFunction(description = "Id tugas aktif (pending/running) yang "
+      + "paling akhir dijadwalkan; -1 bila tidak ada yang aktif.")
+  public int GetCurrentActiveTaskId() {
+    synchronized (lock) {
+      int best = -1;
+      long bestAt = -1;
+      for (int i = 0; i < taskRegistry.size(); i = i + 1) {
+        Integer id = taskRegistry.get(i);
+        TaskRec rec = tasks.get(id);
+        if (rec != null && isActiveStatus(rec.status)
+            && rec.scheduledAt >= bestAt) {
+          bestAt = rec.scheduledAt;
+          best = id.intValue();
+        }
+      }
+      return best;
+    }
+  }
+
+  @SimpleFunction(description = "Id tepat sebelum UniqueId dalam urutan "
+      + "pendaftaran; -1 bila UniqueId pertama atau belum terdaftar.")
+  public int GetPreviousTaskId(int uniqueId) {
+    synchronized (lock) {
+      int idx = taskRegistry.indexOf(Integer.valueOf(uniqueId));
+      if (idx <= 0) {
+        return -1;
+      }
+      return taskRegistry.get(idx - 1).intValue();
+    }
+  }
+
+  @SimpleFunction(description = "True bila UniqueId terdaftar dan sedang "
+      + "pending/running (termasuk yang dijeda tetap dihitung aktif).")
+  public boolean IsTaskIdActive(int uniqueId) {
+    synchronized (lock) {
+      TaskRec rec = tasks.get(Integer.valueOf(uniqueId));
+      return rec != null && isActiveStatus(rec.status);
+    }
+  }
+
+  @SimpleFunction(description = "Hapus UniqueId dari registry tugas. "
+      + "Tidak membatalkan tugas yang sedang jalan; pakai CancelTask dulu "
+      + "bila perlu.")
+  public void RemoveTaskId(int uniqueId) {
+    boolean drop = false;
+    synchronized (lock) {
+      Integer key = Integer.valueOf(uniqueId);
+      taskRegistry.remove(key);
+      TaskRec rec = tasks.get(key);
+      if (rec != null && !isActiveStatus(rec.status)) {
+        tasks.remove(key);
+        drop = true;
+      }
+    }
+    if (drop) {
+      maybeDropExtras(uniqueId);
+    }
+  }
+
+  // ================= tugas: jadwal =================
+
+  @SimpleFunction(description = "Jadwalkan tugas sekali jalan: UniqueId + "
+      + "DelayMillis + Payload. TaskStarted menyala saat jadwal diterima; "
+      + "TaskFinished menyala sekali saat jatuh tempo. DelayMillis negatif "
+      + "dianggap 0. Id yang masih aktif di keluarga Task ditolak.")
+  public void ScheduleOnce(int uniqueId, long delayMillis, String payload) {
+    scheduleKind(uniqueId, "once", delayMillis, 0, 1, payload);
+  }
+
+  @SimpleFunction(description = "Jadwalkan tugas berulang: UniqueId + "
+      + "InitialDelayMillis + IntervalMillis + RepeatCount + Payload. "
+      + "RepeatCount adalah total tick; -1 berarti tanpa akhir; 0 berarti "
+      + "selesai tanpa tick sama sekali. Tiap tick menyala lewat TaskTick.")
+  public void ScheduleRepeating(int uniqueId, long initialDelayMillis,
+      long intervalMillis, long repeatCount, String payload) {
+    int clamped;
+    if (repeatCount < -1) {
+      clamped = -1;
+    } else if (repeatCount > Integer.MAX_VALUE) {
+      clamped = Integer.MAX_VALUE;
+    } else {
+      clamped = (int) repeatCount;
+    }
+    scheduleKind(uniqueId, "repeat", initialDelayMillis, intervalMillis,
+        clamped, payload);
+  }
+
+  @SimpleFunction(description = "Jadwalkan tugas pada EpochMillis (epoch "
+      + "mili-detik, lihat GetNowMillis). Waktu yang sudah lewat berarti "
+      + "langsung jalan.")
+  public void ScheduleAt(int uniqueId, long epochMillis, String payload) {
+    long delay = epochMillis - System.currentTimeMillis();
+    scheduleKind(uniqueId, "once", delay, 0, 1, payload);
+  }
+
+  // ================= tugas: kendali =================
+
+  @SimpleFunction(description = "Bekukan hitung mundur tugas ber-UniqueId "
+      + "beserta sisa waktunya; lanjutkan dengan ResumeTask. Berlaku juga "
+      + "untuk tugas sekali jalan yang belum menyala. Id tidak aktif = "
+      + "diam tanpa efek.")
+  public void PauseTask(int uniqueId) {
+    synchronized (lock) {
+      TaskRec rec = tasks.get(Integer.valueOf(uniqueId));
+      if (rec == null || !"pending".equals(rec.status)) {
+        return;
+      }
+      try {
+        if (mainHandler != null && rec.runner != null) {
+          mainHandler.removeCallbacks(rec.runner);
+        }
+      } catch (Exception e) {
+        // abaikan
+      }
+      long left = rec.nextFire - System.currentTimeMillis();
+      rec.remaining = left > 0 ? left : 0;
+      rec.status = "paused";
+    }
+  }
+
+  @SimpleFunction(description = "Lanjutkan tugas yang dibekukan PauseTask "
+      + "dari sisa waktunya. Id yang tidak sedang dijeda = diam tanpa efek.")
+  public void ResumeTask(int uniqueId) {
+    TaskRec rec;
+    long wait;
+    synchronized (lock) {
+      rec = tasks.get(Integer.valueOf(uniqueId));
+      if (rec == null || !"paused".equals(rec.status)) {
+        return;
+      }
+      rec.status = "pending";
+      if (rec.remaining > 0) {
+        wait = rec.remaining;
+      } else if ("once".equals(rec.kind)) {
+        wait = 0;
+      } else {
+        wait = rec.interval;
+      }
+      rec.nextFire = System.currentTimeMillis() + wait;
+      rec.remaining = 0;
+    }
+    Handler h = main();
+    if (h == null || rec.runner == null) {
+      synchronized (lock) {
+        rec.status = "failed";
+        rec.message = "handler tidak ada";
+      }
+      return;
+    }
+    try {
+      h.postDelayed(rec.runner, wait);
+    } catch (Exception e) {
+      synchronized (lock) {
+        rec.status = "failed";
+        String m = e.getMessage();
+        rec.message = m == null ? "resume gagal" : m;
+      }
+    }
+  }
+
+  @SimpleFunction(description = "Batalkan tugas ber-UniqueId: TaskCancelled "
+      + "menyala dan status akhir menjadi cancelled. Id tidak aktif = "
+      + "diam tanpa efek.")
+  public void CancelTask(int uniqueId) {
+    boolean fire = false;
+    synchronized (lock) {
+      TaskRec rec = tasks.get(Integer.valueOf(uniqueId));
+      if (rec != null && isActiveStatus(rec.status)) {
+        try {
+          if (mainHandler != null && rec.runner != null) {
+            mainHandler.removeCallbacks(rec.runner);
+          }
+        } catch (Exception e) {
+          // abaikan
+        }
+        rec.status = "cancelled";
+        rec.success = false;
+        rec.message = "dibatalkan";
+        fire = true;
+      }
+    }
+    if (fire) {
+      TaskCancelled(uniqueId);
+    }
+  }
+
+  @SimpleFunction(description = "Batalkan semua tugas aktif; TaskCancelled "
+      + "menyala sekali per tugas yang dibatalkan.")
+  public void SetCancelAllTasks() {
+    ArrayList<Integer> ids = new ArrayList<Integer>();
+    synchronized (lock) {
+      for (int i = 0; i < taskRegistry.size(); i = i + 1) {
+        Integer id = taskRegistry.get(i);
+        TaskRec rec = tasks.get(id);
+        if (rec != null && isActiveStatus(rec.status)) {
+          ids.add(id);
+        }
+      }
+    }
+    for (int i = 0; i < ids.size(); i = i + 1) {
+      CancelTask(ids.get(i).intValue());
+    }
+  }
+
+  // ================= tugas: kueri =================
+
+  @SimpleFunction(description = "True bila tugas ber-UniqueId sedang "
+      + "dibekukan PauseTask.")
+  public boolean IsTaskPaused(int uniqueId) {
+    synchronized (lock) {
+      TaskRec rec = tasks.get(Integer.valueOf(uniqueId));
+      return rec != null && "paused".equals(rec.status);
+    }
+  }
+
+  @SimpleFunction(description = "Sisa mili-detik sampai tick/selesai "
+      + "berikutnya (beku selama dijeda); -1 bila tugas tidak aktif.")
+  public long GetTaskRemaining(int uniqueId) {
+    synchronized (lock) {
+      TaskRec rec = tasks.get(Integer.valueOf(uniqueId));
+      if (rec == null || !isActiveStatus(rec.status)) {
+        return -1;
+      }
+      if ("paused".equals(rec.status)) {
+        return rec.remaining;
+      }
+      long left = rec.nextFire - System.currentTimeMillis();
+      return left > 0 ? left : 0;
+    }
+  }
+
+  @SimpleFunction(description = "Mili-detik dinding sejak jadwal diterima "
+      + "(termasuk waktu jeda); -1 bila id tidak dikenal.")
+  public long GetTaskElapsed(int uniqueId) {
+    synchronized (lock) {
+      TaskRec rec = tasks.get(Integer.valueOf(uniqueId));
+      if (rec == null) {
+        return -1;
+      }
+      return System.currentTimeMillis() - rec.scheduledAt;
+    }
+  }
+
+  @SimpleFunction(description = "Status tugas: pending, running, paused, "
+      + "finished, cancelled, failed; id tidak dikenal = unknown.")
+  public String GetTaskStatus(int uniqueId) {
+    synchronized (lock) {
+      TaskRec rec = tasks.get(Integer.valueOf(uniqueId));
+      return rec == null ? "unknown" : rec.status;
+    }
+  }
+
+  @SimpleFunction(description = "List [jumlah tick selesai, total tick]: "
+      + "total -1 berarti tanpa akhir. List kosong bila id tidak dikenal.")
+  public List<Object> GetTaskProgress(int uniqueId) {
+    ArrayList<Object> out = new ArrayList<Object>();
+    synchronized (lock) {
+      TaskRec rec = tasks.get(Integer.valueOf(uniqueId));
+      if (rec == null) {
+        return out;
+      }
+      int total = "repeat".equals(rec.kind) ? rec.repeatCount : 1;
+      out.add(Integer.valueOf(rec.tick));
+      out.add(Integer.valueOf(total));
+      return out;
+    }
+  }
+
+  @SimpleFunction(description = "List [Success, Payload, Message] setelah "
+      + "TaskFinished atau pembatalan; list kosong bila belum selesai "
+      + "atau id tidak dikenal.")
+  public List<Object> GetTaskResult(int uniqueId) {
+    ArrayList<Object> out = new ArrayList<Object>();
+    synchronized (lock) {
+      TaskRec rec = tasks.get(Integer.valueOf(uniqueId));
+      if (rec == null || !("finished".equals(rec.status)
+          || "cancelled".equals(rec.status)
+          || "failed".equals(rec.status))) {
+        return out;
+      }
+      out.add(Boolean.valueOf(rec.success));
+      out.add(rec.payload == null ? "" : rec.payload);
+      out.add(rec.message == null ? "" : rec.message);
+      return out;
+    }
+  }
+
+  @SimpleFunction(description = "UniqueId dari tick/selesai terakhir; 0 "
+      + "bila belum pernah ada yang menyala.")
+  public int GetLastFiredTaskId() {
+    synchronized (lock) {
+      return lastFiredTaskId;
+    }
+  }
+
+  @SimpleFunction(description = "Payload dari tick/selesai terakhir; "
+      + "kosong bila belum pernah ada yang menyala.")
+  public String GetLastFiredPayload() {
+    synchronized (lock) {
+      return lastFiredPayload == null ? "" : lastFiredPayload;
+    }
+  }
+
+  @SimpleFunction(description = "Waktu epoch mili-detik dari tick/selesai "
+      + "terakhir; 0 bila belum pernah ada yang menyala.")
+  public long GetLastFiredTime() {
+    synchronized (lock) {
+      return lastFiredAt;
+    }
+  }
+
+  @SimpleFunction(description = "Epoch mili-detik saat ini (acuan untuk "
+      + "ScheduleAt dan ScheduleAlarm).")
+  public long GetNowMillis() {
+    return System.currentTimeMillis();
+  }
+
+
+  // ================= job: jadwal =================
+
+  private static int jobFlags(boolean requireCharging,
+      boolean requireBatteryNotLow, boolean requireNetwork) {
+    int flags = 0;
+    if (requireCharging) {
+      flags = flags | 1;
+    }
+    if (requireBatteryNotLow) {
+      flags = flags | 2;
+    }
+    if (requireNetwork) {
+      flags = flags | 4;
+    }
+    return flags;
+  }
+
+  @SimpleFunction(description = "Jadwalkan job sekali jalan yang "
+      + "persisten (bertahan lintas proses dan boot): UniqueId + "
+      + "DelayMillis + Payload + RequireCharging + "
+      + "RequireBatteryNotLow + RequireNetwork. DelayMillis negatif "
+      + "dianggap 0. Constraint yang belum terpenuhi saat jatuh tempo "
+      + "menunda job sampai constraint terpenuhi. Id yang masih aktif "
+      + "di keluarga Job ditolak.")
+  public void ScheduleJob(int uniqueId, long delayMillis, String payload,
+      boolean requireCharging, boolean requireBatteryNotLow,
+      boolean requireNetwork) {
+    if (uniqueId < 1) {
+      Shared.err(this, "Job", uniqueId,
+          "id harus >= 1 (pakai CreateUniqueId dari Tools_Base)");
+      return;
+    }
+    try {
+      if (TaskStore.jobActive(context, uniqueId)) {
+        Shared.err(this, "Job", uniqueId, "ID " + uniqueId
+            + " masih aktif di keluarga Job (CancelJob dulu)");
+        return;
+      }
+    } catch (Exception e) {
+      // abaikan
+    }
+    TaskStore.JobRec rec = new TaskStore.JobRec();
+    rec.id = uniqueId;
+    rec.payload = payload == null ? "" : payload;
+    rec.periodic = false;
+    rec.interval = 0;
+    rec.due = System.currentTimeMillis() + Math.max(0, delayMillis);
+    rec.status = "enqueued";
+    rec.flags = jobFlags(requireCharging, requireBatteryNotLow,
+        requireNetwork);
+    rec.extrasEnc = "";
+    boolean armed;
+    try {
+      armed = TaskStore.scheduleJob(context, rec);
+    } catch (Exception e) {
+      armed = false;
+    }
+    if (!armed) {
+      Shared.err(this, "Job", uniqueId,
+          "job gagal dijadwalkan (alarm manager tidak tersedia)");
+    }
+  }
+
+  @SimpleFunction(description = "Jadwalkan job berkala yang persisten: "
+      + "UniqueId + IntervalMillis + Payload + RequireCharging + "
+      + "RequireBatteryNotLow + RequireNetwork. Interval di bawah "
+      + "900000 ms dipaksakan menjadi 900000 ms (15 menit). Job pertama "
+      + "jalan setelah satu interval penuh.")
+  public void SchedulePeriodicJob(int uniqueId, long intervalMillis,
+      String payload, boolean requireCharging,
+      boolean requireBatteryNotLow, boolean requireNetwork) {
+    if (uniqueId < 1) {
+      Shared.err(this, "Job", uniqueId,
+          "id harus >= 1 (pakai CreateUniqueId dari Tools_Base)");
+      return;
+    }
+    try {
+      if (TaskStore.jobActive(context, uniqueId)) {
+        Shared.err(this, "Job", uniqueId, "ID " + uniqueId
+            + " masih aktif di keluarga Job (CancelJob dulu)");
+        return;
+      }
+    } catch (Exception e) {
+      // abaikan
+    }
+    long interval = Math.max(MIN_JOB_INTERVAL, intervalMillis);
+    TaskStore.JobRec rec = new TaskStore.JobRec();
+    rec.id = uniqueId;
+    rec.payload = payload == null ? "" : payload;
+    rec.periodic = true;
+    rec.interval = interval;
+    rec.due = System.currentTimeMillis() + interval;
+    rec.status = "enqueued";
+    rec.flags = jobFlags(requireCharging, requireBatteryNotLow,
+        requireNetwork);
+    rec.extrasEnc = "";
+    boolean armed;
+    try {
+      armed = TaskStore.scheduleJob(context, rec);
+    } catch (Exception e) {
+      armed = false;
+    }
+    if (!armed) {
+      Shared.err(this, "Job", uniqueId,
+          "job gagal dijadwalkan (alarm manager tidak tersedia)");
+    }
+  }
+
+  // ================= job: kendali dan kueri =================
+
+  @SimpleFunction(description = "Batalkan job ber-UniqueId; status akhir "
+      + "menjadi cancelled.")
+  public void CancelJob(int uniqueId) {
+    try {
+      TaskStore.cancelJob(context, uniqueId);
+    } catch (Exception e) {
+      // abaikan
+    }
+    hideNotificationSilent(uniqueId);
+    maybeDropExtras(uniqueId);
+  }
+
+  @SimpleFunction(description = "Batalkan semua job aktif dan sembunyikan "
+      + "notifikasi ongoing yang sedang tampil.")
+  public void SetCancelAllJobs() {
+    ArrayList<Integer> ids;
+    try {
+      ids = TaskStore.pendingJobIds(context);
+    } catch (Exception e) {
+      ids = new ArrayList<Integer>();
+    }
+    try {
+      TaskStore.cancelAllJobs(context);
+    } catch (Exception e) {
+      // abaikan
+    }
+    ArrayList<Integer> shown;
+    synchronized (lock) {
+      shown = new ArrayList<Integer>(shownNotifIds);
+    }
+    for (int i = 0; i < shown.size(); i = i + 1) {
+      hideNotificationSilent(shown.get(i).intValue());
+    }
+    for (int i = 0; i < ids.size(); i = i + 1) {
+      maybeDropExtras(ids.get(i).intValue());
+    }
+  }
+
+  @SimpleFunction(description = "Status job: enqueued, running, "
+      + "succeeded, failed, cancelled; id tidak dikenal = unknown. "
+      + "Inilah sumber kebenaran hasil job; event JobStarted/JobFinished "
+      + "hanya menyala selama proses hidup.")
+  public String GetJobStatus(int uniqueId) {
+    try {
+      TaskStore.JobRec snap = TaskStore.jobSnapshot(context, uniqueId);
+      if (snap == null || snap.status == null) {
+        return "unknown";
+      }
+      return snap.status;
+    } catch (Exception e) {
+      return "unknown";
+    }
+  }
+
+  @SimpleFunction(description = "Daftar UniqueId job yang sedang "
+      + "enqueued/running.")
+  public List<Integer> GetPendingJobIds() {
+    try {
+      return TaskStore.pendingJobIds(context);
+    } catch (Exception e) {
+      return new ArrayList<Integer>();
+    }
+  }
+
+  // ================= notifikasi ongoing job =================
 
   private void ensureChannel() {
     try {
@@ -344,1231 +931,30 @@ public class Tools_Task extends AndroidNonvisibleComponent
     }
   }
 
-  // ================= ID =================
-
-  @SimpleFunction(description = "Buat id tugas unik baru (Number, siap pakai "
-      + "ke Schedule*). Urutan pembuatan menentukan urutan list.")
-  public int CreateTaskId() {
-    int id = Ids.createFor(Ids.TASK);
-    if (id < 1) {
-      Shared.err(this, "Task", 0, "gagal buat id");
-    }
-    return id;
-  }
-
-  @SimpleFunction(description = "Semua id tugas/alarm (URUT PEMBUATAN, "
-      + "index 1 = pertama dibuat).")
-  public List<Integer> GetTaskIds() {
-    return Ids.idsOf(Ids.TASK);
-  }
-
-  @SimpleFunction(description = "Id tugas/alarm yang aktif (jalan/jeda/terpasang, "
-      + "URUT PEMBUATAN).")
-  public List<Integer> GetActiveTaskIds() {
-    return Ids.activeIdsOf(Ids.TASK);
-  }
-
-  @SimpleFunction(description = "Id tugas terakhir dibuat/di-start. -1 bila kosong.")
-  public int CurrentTaskId() {
-    return Ids.currentOf(Ids.TASK);
-  }
-
-  @SimpleFunction(description = "Id index 1 = PERTAMA DIBUAT. -1 bila kosong.")
-  public int GetFirstTaskId() {
-    return Ids.firstOf(Ids.TASK);
-  }
-
-  @SimpleFunction(description = "Id TERAKHIR DIBUAT. -1 bila kosong.")
-  public int GetLastTaskId() {
-    return Ids.lastOf(Ids.TASK);
-  }
-
-  @SimpleFunction(description = "Id yang dibuat TEPAT SEBELUM id ini. -1 bila tidak ada.")
-  public int GetPreviousTaskId(int id) {
-    return Ids.previousOf(Ids.TASK, id);
-  }
-
-  @SimpleFunction(description = "True bila id tugas ini terdaftar (tetap aktif walau "
-      + "selesai/batal/error). False = belum ada / sudah dihapus via RemoveTaskId.")
-  public boolean IsTaskIdActive(int id) {
-    return Ids.isActive(Ids.TASK, id);
-  }
-
-  @SimpleFunction(description = "Hapus id tugas: batalkan jadwal + cabut alarm "
-      + "sistem + lepas id (otomatis beres-beres).")
-  public void RemoveTaskId(int id) {
-    cancelStatic(context, id);
+  private void hideNotificationSilent(int id) {
     synchronized (lock) {
-      tasks.remove(Integer.valueOf(id));
-    }
-    unpersistAlarm(id);
-    synchronized (lock) {
-      alarms.remove(Integer.valueOf(id));
-    }
-    Ids.setActive(Ids.TASK, id, false);
-    Ids.unregister(Ids.TASK, id);
-  }
-
-  @SimpleFunction(description = "CALL: Batalkan SEMUA tugas dalam-aplikasi (alarm "
-      + "sistem tidak ikut; pakai SetCancelAllAlarms bila perlu). Tiap tugas "
-      + "yang jalan menembak TaskCancelled.")
-  public void CancelAllTasks() {
-    ArrayList<Integer> all;
-    synchronized (lock) {
-      all = new ArrayList<Integer>(tasks.keySet());
-    }
-    for (int i = 0; i < all.size(); i = i + 1) {
-      CancelTask(all.get(i).intValue());
-    }
-  }
-
-  /** Batalkan jadwal + alarm sistem ber-id. Dipakai Tools_Base juga. */
-  public static void cancelStatic(Context ctx, int id) {
-    Task t = null;
-    synchronized (lock) {
-      t = tasks.get(Integer.valueOf(id));
-      if (t != null) {
-        t.status = "batal";
-        t.paused = false;
-        try {
-          Handler h = mainHandler;
-          if (h != null && t.runner != null) {
-            h.removeCallbacks(t.runner);
-          }
-        } catch (Exception e) {
-          // abaikan
-        }
-      }
+      shownNotifIds.remove(Integer.valueOf(id));
     }
     try {
-      if (ctx != null) {
-        Object s = ctx.getSystemService(Context.ALARM_SERVICE);
-        if (s instanceof AlarmManager) {
-          AlarmManager am = (AlarmManager) s;
-          try {
-            Intent launch = null;
-            try {
-              launch = ctx.getPackageManager()
-                  .getLaunchIntentForPackage(ctx.getPackageName());
-            } catch (Exception e) {
-              launch = null;
-            }
-            if (launch != null) {
-              launch.setAction("com.fv7.tools.TASK_ALARM_" + id);
-              int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-              if (Build.VERSION.SDK_INT >= 23) {
-                flags = flags | PendingIntent.FLAG_IMMUTABLE;
-              }
-              PendingIntent pi = PendingIntent.getActivity(ctx, id, launch,
-                  flags | PendingIntent.FLAG_NO_CREATE);
-              if (pi != null) {
-                try {
-                  am.cancel(pi);
-                } catch (Exception e) {
-                  // abaikan
-                }
-                try {
-                  pi.cancel();
-                } catch (Exception e) {
-                  // abaikan
-                }
-              }
-            }
-          } catch (Exception e) {
-            // abaikan
-          }
-        }
-      }
-    } catch (Exception e) {
-      // abaikan
-    }
-    updateActive(id);
-  }
-
-  /** Bersihkan total ber-id: batalkan jadwal + cabut alarm + buang info. */
-  public static void clearStaticFull(Context ctx, int id) {
-    cancelStatic(ctx, id);
-    synchronized (lock) {
-      tasks.remove(Integer.valueOf(id));
-    }
-    synchronized (lock) {
-      alarms.remove(Integer.valueOf(id));
-    }
-    try {
-      if (ctx != null) {
-        SharedPreferences p = ctx.getSharedPreferences(PREFS,
-            Context.MODE_PRIVATE);
-        if (p != null) {
-          SharedPreferences.Editor e = p.edit();
-          e.remove("epoch_" + id);
-          e.remove("interval_" + id);
-          e.remove("payload_" + id);
-          e.remove("exact_" + id);
-          try {
-            Set<String> ids = new HashSet<String>(p.getStringSet("alarm_ids",
-                new HashSet<String>()));
-            ids.remove(String.valueOf(id));
-            if (Build.VERSION.SDK_INT >= 11) {
-              e.putStringSet("alarm_ids", ids);
-            }
-          } catch (Exception ex) {
-            // abaikan
-          }
-          e.commit();
-        }
-      }
-    } catch (Exception e) {
-      // abaikan
-    }
-    Ids.setActive(Ids.TASK, id, false);
-    Ids.unregister(Ids.TASK, id);
-  }
-
-  // ================= scheduler dalam-aplikasi =================
-
-  private boolean startLocked(final Task t) {
-    Handler h = main();
-    if (h == null) {
-      return false;
-    }
-    final Tools_Task self = this;
-    if ("repeating".equals(t.kind)) {
-      t.runner = new Runnable() {
-        public void run() {
-          boolean fireDone = false;
-          boolean fireTick = false;
-          int tickNow = 0;
-          synchronized (lock) {
-            if (!"jalan".equals(t.status)) {
-              return;
-            }
-            t.tick = t.tick + 1;
-            t.lastTickAt = System.currentTimeMillis();
-            tickNow = t.tick;
-            fireTick = true;
-            if (t.repeatCount > 0 && t.tick >= t.repeatCount) {
-              t.status = "selesai";
-              t.success = true;
-              t.message = "OK";
-              fireDone = true;
-            } else {
-              t.nextFire = System.currentTimeMillis() + t.interval;
-            }
-          }
-          if (fireTick && last != null) {
-            try {
-              last.TaskTick(t.id, tickNow, t.payload);
-            } catch (Exception e) {
-              // abaikan
-            }
-          }
-          if (fireDone) {
-            updateActive(t.id);
-            if (last != null) {
-              try {
-                last.TaskFinished(t.id, true, t.payload, "OK");
-              } catch (Exception e) {
-                // abaikan
-              }
-            }
-            return;
-          }
-          try {
-            Handler hh = main();
-            if (hh != null) {
-              hh.postDelayed(this, t.interval);
-            }
-          } catch (Exception e) {
-            // abaikan
-          }
-        }
-      };
-      t.nextFire = System.currentTimeMillis() + t.delay;
-      try {
-        h.postDelayed(t.runner, Math.max(0, t.delay));
-      } catch (Exception e) {
-        return false;
-      }
-    } else {
-      t.runner = new Runnable() {
-        public void run() {
-          synchronized (lock) {
-            if (!"jalan".equals(t.status)) {
-              return;
-            }
-            t.status = "selesai";
-            t.success = true;
-            t.message = "OK";
-            t.lastTickAt = System.currentTimeMillis();
-          }
-          updateActive(t.id);
-          if (last != null) {
-            try {
-              last.TaskFinished(t.id, true, t.payload, "OK");
-            } catch (Exception e) {
-              // abaikan
-            }
-          }
-        }
-      };
-      t.nextFire = System.currentTimeMillis() + t.delay;
-      try {
-        h.postDelayed(t.runner, Math.max(0, t.delay));
-      } catch (Exception e) {
-        return false;
-      }
-    }
-    try {
-      self.TaskStarted(t.id, t.payload);
-    } catch (Exception e) {
-      // abaikan
-    }
-    return true;
-  }
-
-  private boolean scheduleKind(int id, String kind, long delay,
-      long interval, int repeatCount, String payload) {
-    if (id < 1) {
-      Shared.err(this, "Task", id, "id harus >= 1 (pakai CreateTaskId)");
-      return false;
-    }
-    if (!Ids.register(Ids.TASK, id)) {
-      Shared.err(this, "Task", id, "ID " + id + " sedang dipakai tugas lain");
-      return false;
-    }
-    synchronized (lock) {
-      Task old = tasks.get(Integer.valueOf(id));
-      if (old != null && ("jalan".equals(old.status)
-          || "jeda".equals(old.status))) {
-        Shared.err(this, "Task", id, "ID " + id + " masih jalan "
-            + "(Cancel/Remove dulu)");
-        return false;
-      }
-      if (old != null) {
-        try {
-          if (mainHandler != null && old.runner != null) {
-            mainHandler.removeCallbacks(old.runner);
-          }
-        } catch (Exception e) {
-          // abaikan
-        }
-      }
-      Task t = new Task();
-      t.id = id;
-      t.kind = kind;
-      t.payload = payload == null ? "" : payload;
-      t.delay = Math.max(0, delay);
-      t.interval = Math.max(0, interval);
-      t.repeatCount = repeatCount;
-      t.tick = 0;
-      t.status = "jalan";
-      t.success = false;
-      t.message = "";
-      t.paused = false;
-      tasks.put(Integer.valueOf(id), t);
-      Ids.setActive(Ids.TASK, id, true);
-      boolean ok = startLocked(t);
-      if (!ok) {
-        t.status = "gagal";
-        t.message = "handler tidak ada";
-        Shared.err(this, "Task", id, "penjadwal tidak tersedia");
-        updateActive(id);
-        return false;
-      }
-      return true;
-    }
-  }
-
-  @SimpleFunction(description = "CALL: Jadwalkan tugas sekali jalan: id + jeda "
-      + "mili-detik + payload teks. Jadwal diterima = menembak TaskStarted, lalu "
-      + "TaskFinished. Payload kompleks = JSON via Tools_Base (kirim JsonEncode, "
-      + "terima JsonDecode). Gagal via ErrorOccurred.")
-  public void ScheduleOnce(int id, long delayMillis, String payload) {
-    scheduleKind(id, "once", delayMillis, 0, 1, payload);
-  }
-
-  @SimpleFunction(description = "CALL: Jadwalkan tugas berulang: id + jeda awal + "
-      + "interval + jumlah ulang (mis. 5; -1/0 = selamanya; 1 = sekali) + payload. "
-      + "Tiap tick menembak TaskTick; selesai menembak TaskFinished. Payload "
-      + "kompleks = JSON via Tools_Base (kirim JsonEncode, terima JsonDecode).")
-  public void ScheduleRepeating(int id, long initialDelayMillis,
-      long intervalMillis, int repeatCount, String payload) {
-    long iv = intervalMillis < MIN_INTERVAL ? MIN_INTERVAL : intervalMillis;
-    scheduleKind(id, "repeating", initialDelayMillis, iv, repeatCount,
-        payload);
-  }
-
-  @SimpleFunction(description = "CALL: Jadwalkan tugas pada jam epoch mili-detik "
-      + "(lihat NowMillis; mau jam harian tanpa epoch = ScheduleDailyAt). "
-      + "Lewat = langsung jalan.")
-  public void ScheduleAt(int id, long epochMillis, String payload) {
-    long delay = epochMillis - System.currentTimeMillis();
-    if (delay < 0) {
-      delay = 0;
-    }
-    scheduleKind(id, "once", delay, 0, 1, payload);
-  }
-
-  @SimpleFunction(description = "SET: Jeda tugas ber-id (berlaku untuk once/repeating "
-      + "yang belum selesai). Lanjut via ResumeTask. Bukan jeda/jalan = ErrorOccurred. "
-      + "Sukses diam.")
-  public void PauseTask(int id) {
-    synchronized (lock) {
-      Task t = tasks.get(Integer.valueOf(id));
-      if (t == null || !"jalan".equals(t.status)) {
-        Shared.err(this, "Task", id, "tidak bisa dijeda (status: "
-            + (t == null ? "tidak ada" : t.status) + ")");
-        return;
-      }
-      try {
-        if (mainHandler != null && t.runner != null) {
-          mainHandler.removeCallbacks(t.runner);
-        }
-      } catch (Exception e) {
-        // abaikan
-      }
-      long left = t.nextFire - System.currentTimeMillis();
-      t.remaining = left > 0 ? left : 0;
-      t.status = "jeda";
-      t.paused = true;
-    }
-    updateActive(id);
-  }
-
-  @SimpleFunction(description = "SET: Lanjutkan tugas yang dijeda (PauseTask). "
-      + "Bukan jeda = ErrorOccurred. Sukses diam.")
-  public void ResumeTask(int id) {
-    Task t;
-    synchronized (lock) {
-      t = tasks.get(Integer.valueOf(id));
-      if (t == null || !"jeda".equals(t.status)) {
-        Shared.err(this, "Task", id, "tidak bisa dilanjut (status: "
-            + (t == null ? "tidak ada" : t.status) + ")");
-        return;
-      }
-      t.status = "jalan";
-      t.paused = false;
-      long wait = t.remaining > 0 ? t.remaining : t.interval;
-      if ("once".equals(t.kind) && t.remaining <= 0) {
-        wait = 0;
-      }
-      if ("repeating".equals(t.kind) && t.remaining <= 0) {
-        wait = t.interval;
-      }
-      t.nextFire = System.currentTimeMillis() + wait;
-      t.remaining = 0;
-      Handler h = main();
-      if (h == null || t.runner == null) {
-        t.status = "gagal";
-        updateActive(id);
-        return;
-      }
-      final Task ft = t;
-      final long fWait = wait;
-      Runnable wrap;
-      if ("repeating".equals(ft.kind)) {
-        wrap = new Runnable() {
-          public void run() {
-            synchronized (lock) {
-              if (!"jalan".equals(ft.status)) {
-                return;
-              }
-              ft.tick = ft.tick + 1;
-              ft.lastTickAt = System.currentTimeMillis();
-              if (ft.repeatCount > 0 && ft.tick >= ft.repeatCount) {
-                ft.status = "selesai";
-                ft.success = true;
-                ft.message = "OK";
-              } else {
-                ft.nextFire = System.currentTimeMillis() + ft.interval;
-              }
-            }
-            if (last != null) {
-              try {
-                last.TaskTick(ft.id, ft.tick, ft.payload);
-              } catch (Exception e) {
-                // abaikan
-              }
-            }
-            boolean done;
-            synchronized (lock) {
-              done = "selesai".equals(ft.status);
-            }
-            if (done) {
-              updateActive(ft.id);
-              if (last != null) {
-                try {
-                  last.TaskFinished(ft.id, true, ft.payload, "OK");
-                } catch (Exception e) {
-                  // abaikan
-                }
-              }
-              return;
-            }
-            try {
-              Handler hh = main();
-              if (hh != null) {
-                hh.postDelayed(this, ft.interval);
-              }
-            } catch (Exception e) {
-              // abaikan
-            }
-          }
-        };
-        ft.runner = wrap;
-      } else {
-        wrap = new Runnable() {
-          public void run() {
-            synchronized (lock) {
-              if (!"jalan".equals(ft.status)) {
-                return;
-              }
-              ft.status = "selesai";
-              ft.success = true;
-              ft.message = "OK";
-              ft.lastTickAt = System.currentTimeMillis();
-            }
-            updateActive(ft.id);
-            if (last != null) {
-              try {
-                last.TaskFinished(ft.id, true, ft.payload, "OK");
-              } catch (Exception e) {
-                // abaikan
-              }
-            }
-          }
-        };
-        ft.runner = wrap;
-      }
-      try {
-        h.postDelayed(wrap, Math.max(0, fWait));
-      } catch (Exception e) {
-        ft.status = "gagal";
-        Shared.err(this, "Task", id, "resume gagal");
-      }
-    }
-    updateActive(id);
-  }
-
-  @SimpleFunction(description = "CALL: Batalkan tugas ber-id (jadwal dalam-aplikasi "
-      + "saja). Hasil lewat TaskCancelled.")
-  public void CancelTask(int id) {
-    boolean had = false;
-    synchronized (lock) {
-      Task t = tasks.get(Integer.valueOf(id));
-      if (t != null && ("jalan".equals(t.status)
-          || "jeda".equals(t.status))) {
-        had = true;
-        t.status = "batal";
-        t.paused = false;
-        try {
-          if (mainHandler != null && t.runner != null) {
-            mainHandler.removeCallbacks(t.runner);
-          }
-        } catch (Exception e) {
-          // abaikan
-        }
-      }
-    }
-    updateActive(id);
-    if (had) {
-      try {
-        TaskCancelled(id);
-      } catch (Exception e) {
-        // abaikan
-      }
-    } else {
-      Shared.err(this, "Task", id, "tidak ada tugas jalan ID " + id);
-    }
-  }
-
-  @SimpleFunction(description = "True bila tugas ber-id sedang dijeda (PauseTask, "
-      + "belum resume/batal). False = jalan/selesai/batal/tidak ada (ragu? cek "
-      + "GetTaskStatus).")
-  public boolean IsTaskPaused(int id) {
-    synchronized (lock) {
-      Task t = tasks.get(Integer.valueOf(id));
-      return t != null && t.paused;
-    }
-  }
-
-  @SimpleFunction(description = "Sisa mili-detik sampai bunyi berikutnya (jalan = "
-      + "nextFire - sekarang; jeda = sisa saat dijeda; selesai/batal/tidak ada = 0). "
-      + "Pasangan GetTaskProgress (index 4 = nextFireAt).")
-  public long GetTaskRemaining(int id) {
-    synchronized (lock) {
-      Task t = tasks.get(Integer.valueOf(id));
-      if (t == null) {
-        return 0;
-      }
-      if ("jeda".equals(t.status)) {
-        return Math.max(0, t.remaining);
-      }
-      if ("jalan".equals(t.status)) {
-        return Math.max(0, t.nextFire - System.currentTimeMillis());
-      }
-      return 0;
-    }
-  }
-
-  @SimpleFunction(description = "Mili-detik sejak tick terakhir (jalan; jeda = nilai "
-      + "saat dijeda; belum pernah bunyi = sejak dijadwalkan; selesai/batal/tidak "
-      + "ada = 0).")
-  public long GetTaskElapsed(int id) {
-    synchronized (lock) {
-      Task t = tasks.get(Integer.valueOf(id));
-      if (t == null) {
-        return 0;
-      }
-      long now = System.currentTimeMillis();
-      if ("jalan".equals(t.status)) {
-        if (t.lastTickAt > 0) {
-          return Math.max(0, now - t.lastTickAt);
-        }
-        if (t.nextFire > 0 && t.delay > 0) {
-          return Math.max(0, t.delay - (t.nextFire - now));
-        }
-        return 0;
-      }
-      if ("jeda".equals(t.status)) {
-        long base = (t.lastTickAt > 0 && "repeating".equals(t.kind))
-            ? t.interval : t.delay;
-        return Math.max(0, base - t.remaining);
-      }
-      return 0;
-    }
-  }
-
-  @SimpleFunction(description = "Waktu sekarang epoch mili-detik (untuk ScheduleAt/ScheduleAlarm). "
-      + "Sama isi dengan GetSystemTime di Tools_Base.")
-  public long NowMillis() {
-    return System.currentTimeMillis();
-  }
-
-  // ================= polling tugas =================
-
-  @SimpleFunction(description = "Fallback polling untuk event Task*: status "
-      + "tugas ber-id. Salah satu: antri, jalan, jeda, selesai, batal, gagal, "
-      + "alarm, atau tidak ada. Jeda = cek IsTaskPaused; sisa = GetTaskRemaining.")
-  public String GetTaskStatus(int id) {
-    synchronized (lock) {
-      Task t = tasks.get(Integer.valueOf(id));
-      if (t != null) {
-        return t.status;
-      }
-      if (alarms.containsKey(Integer.valueOf(id))) {
-        return "alarm";
-      }
-      return "tidak ada";
-    }
-  }
-
-  @SimpleFunction(description = "Fallback polling untuk TaskFinished: list "
-      + "[index 1=success, 2=payload, 3=message]. Tetap ada sampai RemoveTaskId.")
-  public List<Object> GetTaskResult(int id) {
-    ArrayList<Object> out = new ArrayList<Object>();
-    synchronized (lock) {
-      Task t = tasks.get(Integer.valueOf(id));
-      if (t == null) {
-        out.add(Boolean.valueOf(false));
-        out.add("");
-        out.add("tidak ada");
-        return out;
-      }
-      out.add(Boolean.valueOf(t.success));
-      out.add(t.payload == null ? "" : t.payload);
-      out.add(t.message == null ? "" : t.message);
-    }
-    return out;
-  }
-
-  @SimpleFunction(description = "Fallback polling untuk TaskTick: list "
-      + "[index 1=tickCount, 2=repeatCount, 3=lastTickAt, 4=nextFireAt].")
-  public List<Object> GetTaskProgress(int id) {
-    ArrayList<Object> out = new ArrayList<Object>();
-    synchronized (lock) {
-      Task t = tasks.get(Integer.valueOf(id));
-      if (t == null) {
-        out.add(Integer.valueOf(0));
-        out.add(Integer.valueOf(0));
-        out.add(Long.valueOf(0));
-        out.add(Long.valueOf(0));
-        return out;
-      }
-      out.add(Integer.valueOf(t.tick));
-      out.add(Integer.valueOf(t.repeatCount));
-      out.add(Long.valueOf(t.lastTickAt));
-      out.add(Long.valueOf(t.nextFire));
-    }
-    return out;
-  }
-
-  @SimpleFunction(description = "Id tugas dalam-aplikasi terakhir yang selesai/bunyi "
-      + "(-1 bila belum ada). Terakhir-menang: dua selesai berdekatan = kedua "
-      + "menimpa; butuh pasti = TaskFinished.")
-  public int GetLastFiredTaskId() {
-    synchronized (lock) {
-      return lastFiredTaskId;
-    }
-  }
-
-  @SimpleFunction(description = "Payload tugas terakhir yang selesai/bunyi "
-      + "(terakhir-menang; butuh pasti = TaskFinished).")
-  public String GetLastFiredPayload() {
-    synchronized (lock) {
-      return lastFiredPayload;
-    }
-  }
-
-  @SimpleFunction(description = "Waktu epoch tugas terakhir selesai/bunyi "
-      + "(0 bila belum ada; terakhir-menang; butuh pasti = TaskFinished).")
-  public long GetLastFiredTime() {
-    synchronized (lock) {
-      return lastFiredAt;
-    }
-  }
-
-  // ================= extra per tugas =================
-
-  @SimpleFunction(description = "SET: Simpan extra teks untuk tugas ber-id (mis. "
-      + "url, nama file). Angka -> teks dulu. Menimpa kunci yang sama. "
-      + "Sukses diam; id tidak ada = ErrorOccurred.")
-  public void SetTaskExtra(int id, String key, String value) {
-    synchronized (lock) {
-      Task t = tasks.get(Integer.valueOf(id));
-      if (t == null) {
-        Shared.err(this, "Task", id, "tugas tidak ada");
-        return;
-      }
-      String k = key == null ? "" : key.trim();
-      if (k.length() == 0) {
-        return;
-      }
-      t.extras.put(k, value == null ? "" : value);
-    }
-  }
-
-  @SimpleFunction(description = "Baca extra tugas ber-id (default bila tidak ada).")
-  public String GetTaskExtra(int id, String key, String defaultValue) {
-    synchronized (lock) {
-      Task t = tasks.get(Integer.valueOf(id));
-      if (t == null) {
-        return defaultValue == null ? "" : defaultValue;
-      }
-      String k = key == null ? "" : key.trim();
-      String v = t.extras.get(k);
-      if (v == null) {
-        return defaultValue == null ? "" : defaultValue;
-      }
-      return v;
-    }
-  }
-
-  @SimpleFunction(description = "Semua kunci extra tugas ber-id.")
-  public List<String> GetTaskExtraKeys(int id) {
-    ArrayList<String> out = new ArrayList<String>();
-    synchronized (lock) {
-      Task t = tasks.get(Integer.valueOf(id));
-      if (t != null) {
-        out.addAll(t.extras.keySet());
-      }
-    }
-    return out;
-  }
-
-  @SimpleFunction(description = "Hapus satu extra tugas ber-id.")
-  public void RemoveTaskExtra(int id, String key) {
-    synchronized (lock) {
-      Task t = tasks.get(Integer.valueOf(id));
-      if (t == null) {
-        return;
-      }
-      String k = key == null ? "" : key.trim();
-      t.extras.remove(k);
-    }
-  }
-
-  @SimpleFunction(description = "Hapus SEMUA extra tugas ber-id.")
-  public void SetClearTaskExtras(int id) {
-    synchronized (lock) {
-      Task t = tasks.get(Integer.valueOf(id));
-      if (t != null) {
-        t.extras.clear();
-      }
-    }
-  }
-
-  // ================= variabel global =================
-
-  @SimpleFunction(description = "SET: Simpan variabel teks global (bisa dibaca tugas "
-      + "mana pun + blok lain; tersimpan di HP = survive reboot + terbaca saat "
-      + "alarm menyalakan aplikasi). Angka -> teks dulu. Sukses diam.")
-  public void SetVar(String name, String value) {
-    String n = name == null ? "" : name.trim();
-    if (n.length() == 0) {
-      return;
-    }
-    synchronized (lock) {
-      vars.put(n, value == null ? "" : value);
-    }
-    try {
-      SharedPreferences p = prefs(context);
-      if (p != null) {
-        p.edit().putString("var_" + n, value == null ? "" : value).commit();
+      NotificationManager nm = (NotificationManager) context
+          .getSystemService(Context.NOTIFICATION_SERVICE);
+      if (nm != null) {
+        nm.cancel(id);
       }
     } catch (Exception e) {
       // abaikan
     }
   }
 
-  @SimpleFunction(description = "Baca variabel global (default bila tidak ada).")
-  public String GetVar(String name, String defaultValue) {
-    String n = name == null ? "" : name.trim();
-    synchronized (lock) {
-      String v = vars.get(n);
-      if (v != null) {
-        return v;
-      }
-    }
-    try {
-      SharedPreferences p = prefs(context);
-      if (p != null) {
-        String v = p.getString("var_" + n, null);
-        if (v != null) {
-          return v;
-        }
-      }
-    } catch (Exception e) {
-      // abaikan
-    }
-    return defaultValue == null ? "" : defaultValue;
-  }
-
-  @SimpleFunction(description = "Hapus satu variabel global.")
-  public void RemoveVar(String name) {
-    String n = name == null ? "" : name.trim();
-    synchronized (lock) {
-      vars.remove(n);
-    }
-    try {
-      SharedPreferences p = prefs(context);
-      if (p != null) {
-        p.edit().remove("var_" + n).commit();
-      }
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
-
-  @SimpleFunction(description = "SET: Hapus SEMUA variabel global (tersimpan ikut terhapus).")
-  public void SetClearVars() {
-    synchronized (lock) {
-      vars.clear();
-    }
-    try {
-      SharedPreferences p = prefs(context);
-      if (p != null) {
-        Map<String, ?> all = p.getAll();
-        SharedPreferences.Editor e = p.edit();
-        for (Map.Entry<String, ?> en : all.entrySet()) {
-          if (en.getKey().startsWith("var_")) {
-            e.remove(en.getKey());
-          }
-        }
-        e.commit();
-      }
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
-
-  @SimpleFunction(description = "Semua nama variabel global (URUT DIBUAT).")
-  public List<String> GetAllVarNames() {
-    ArrayList<String> out = new ArrayList<String>();
-    synchronized (lock) {
-      out.addAll(vars.keySet());
-    }
-    try {
-      SharedPreferences p = prefs(context);
-      if (p != null) {
-        Map<String, ?> all = p.getAll();
-        for (Map.Entry<String, ?> en : all.entrySet()) {
-          String k = en.getKey();
-          if (k.startsWith("var_")) {
-            String n = k.substring(4);
-            if (!out.contains(n)) {
-              out.add(n);
-            }
-          }
-        }
-      }
-    } catch (Exception e) {
-      // abaikan
-    }
-    return out;
-  }
-
-  // ================= alarm sistem =================
-
-
-  @SimpleFunction(description = "CALL: SET izin exact-alarm (spesifik alarm, "
-      + "tanpa soket). Sudah boleh = langsung GotPermission(true) tanpa buka "
-      + "Settings; belum = bukakan Settings + GotPermission(false + pesan). "
-      + "Hasil akhir (user mengaktifkan atau tidak) cek via IsExactAlarmAllowed "
-      + "sepulang dari Settings. Tanpa return.")
-  public void SetExactAlarmPermission() {
-    final String perm = "android.permission.SCHEDULE_EXACT_ALARM";
-    boolean ok = false;
-    try {
-      ok = canExact();
-    } catch (Exception e) {
-      ok = false;
-    }
-    if (ok) {
-      GotPermission(true, perm, "", false);
-      return;
-    }
-    try {
-      if (Build.VERSION.SDK_INT >= 31) {
-        Intent it = new Intent(
-            android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
-        try {
-          it.setData(android.net.Uri.parse("package:"
-              + context.getPackageName()));
-        } catch (Exception e) {
-          // abaikan
-        }
-        it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        context.startActivity(it);
-        GotPermission(false, perm, "aktifkan izin alarm exact di Setelan "
-            + "aplikasi", false);
-      } else {
-        GotPermission(false, perm, "exact-alarm tidak tersedia di OS ini",
-            false);
-      }
-    } catch (Exception e) {
-      String m = e.getMessage();
-      GotPermission(false, perm, m == null ? "gagal buka Settings" : m,
-          false);
-    }
-  }
-
-
-  @SimpleFunction(description = "True bila boleh pasang exact-alarm "
-      + "(Android <12 selalu true).")
-  public boolean IsExactAlarmAllowed() {
-    return canExact();
-  }
-
-  @SimpleFunction(description = "CALL: Pasang alarm SISTEM sekali bunyi: id + epoch "
-      + "mili-detik + payload + exact (true = tepat waktu bila izin ada). "
-      + "Bunyi = membuka aplikasi; baca via CheckStartupAlarm/AlarmFired. "
-      + "Mau jam harian tanpa epoch = ScheduleDailyAt. Tersimpan di HP; "
-      + "untuk hidup lagi habis reboot, panggil RestoreAlarms di Initialize.")
-  public void ScheduleAlarm(int id, long epochMillis, String payload,
-      boolean exact) {
-    if (id < 1) {
-      Shared.err(this, "Alarm", id, "id harus >= 1 (pakai CreateTaskId)");
-      return;
-    }
-    if (!Ids.register(Ids.TASK, id)) {
-      synchronized (lock) {
-        if (!alarms.containsKey(Integer.valueOf(id))) {
-          Shared.err(this, "Alarm", id, "ID " + id
-              + " sedang dipakai tugas lain");
-          return;
-        }
-      }
-    }
-    AlarmSpec a = new AlarmSpec();
-    a.id = id;
-    a.epoch = epochMillis;
-    a.interval = 0;
-    a.payload = payload == null ? "" : payload;
-    a.exact = exact;
-    boolean ok = armAlarm(a);
-    if (!ok) {
-      return;
-    }
-    synchronized (lock) {
-      alarms.put(Integer.valueOf(id), a);
-    }
-    persistAlarm(a);
-    Ids.setActive(Ids.TASK, id, true);
-    return;
-  }
-
-  @SimpleFunction(description = "CALL: Pasang alarm SISTEM berulang: id + epoch "
-      + "pertama + interval + payload. Interval <1 detik dibulatkan ke 1 detik "
-      + "(hemat baterai, aturan Android). Tersimpan di HP; untuk hidup lagi "
-      + "habis reboot, panggil RestoreAlarms di Initialize.")
-  public void ScheduleRepeatingAlarm(int id, long firstEpochMillis,
-      long intervalMillis, String payload) {
-    if (id < 1) {
-      Shared.err(this, "Alarm", id, "id harus >= 1 (pakai CreateTaskId)");
-      return;
-    }
-    if (intervalMillis < MIN_INTERVAL) {
-      Shared.err(this, "Alarm", id, "interval minimal 1000 ms");
-      return;
-    }
-    if (!Ids.register(Ids.TASK, id)) {
-      synchronized (lock) {
-        if (!alarms.containsKey(Integer.valueOf(id))) {
-          Shared.err(this, "Alarm", id, "ID " + id
-              + " sedang dipakai tugas lain");
-          return;
-        }
-      }
-    }
-    AlarmSpec a = new AlarmSpec();
-    a.id = id;
-    a.epoch = firstEpochMillis;
-    a.interval = intervalMillis;
-    a.payload = payload == null ? "" : payload;
-    a.exact = false;
-    boolean ok = armAlarm(a);
-    if (!ok) {
-      return;
-    }
-    synchronized (lock) {
-      alarms.put(Integer.valueOf(id), a);
-    }
-    persistAlarm(a);
-    Ids.setActive(Ids.TASK, id, true);
-    return;
-  }
-
-  @SimpleFunction(description = "CALL: alarm HARIAN jam dinding tanpa mikir epoch: "
-      + "id + jam 0-23 + menit 0-59 + payload. Bunyi tiap hari jam itu (interval "
-      + "24 jam, mulai kejadian terdekat: lewat jam hari ini = besok). Salah "
-      + "jam/menit = ErrorOccurred. Batal via CancelAlarm.")
-  public void ScheduleDailyAt(int id, int hour, int minute, String payload) {
-    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
-      Shared.err(this, "Alarm", id, "jam 0-23, menit 0-59");
-      return;
-    }
-    java.util.Calendar c = java.util.Calendar.getInstance();
-    c.set(java.util.Calendar.HOUR_OF_DAY, hour);
-    c.set(java.util.Calendar.MINUTE, minute);
-    c.set(java.util.Calendar.SECOND, 0);
-    c.set(java.util.Calendar.MILLISECOND, 0);
-    long epoch = c.getTimeInMillis();
-    if (epoch <= System.currentTimeMillis()) {
-      epoch = epoch + 86400000L;
-    }
-    ScheduleRepeatingAlarm(id, epoch, 86400000L, payload);
-  }
-
-  @SimpleFunction(description = "SET: Cabut alarm sistem ber-id (tugas dalam-aplikasi "
-      + "dengan id sama tidak ikut; pakai CancelTask bila perlu). Diam (beda "
-      + "dengan CancelTask yang menembak TaskCancelled).")
-  public void CancelAlarm(int id) {
-    cancelStatic(context, id);
-    unpersistAlarm(id);
-    synchronized (lock) {
-      alarms.remove(Integer.valueOf(id));
-    }
-    updateActive(id);
-  }
-
-  @SimpleFunction(description = "SET: Cabut SEMUA alarm sistem Tools_Task. "
-      + "Diam (beda dengan CancelAllTasks yang menembak TaskCancelled).")
-  public void SetCancelAllAlarms() {
-    ArrayList<Integer> all;
-    synchronized (lock) {
-      all = new ArrayList<Integer>(alarms.keySet());
-    }
-    for (int i = 0; i < all.size(); i = i + 1) {
-      CancelAlarm(all.get(i).intValue());
-    }
-  }
-
-  @SimpleFunction(description = "True bila alarm sistem ber-id terpasang.")
-  public boolean IsAlarmSet(int id) {
-    synchronized (lock) {
-      return alarms.containsKey(Integer.valueOf(id));
-    }
-  }
-
-  @SimpleFunction(description = "Semua id alarm sistem yang terpasang "
-      + "(URUT PEMBUATAN).")
-  public List<Integer> GetPendingAlarmIds() {
-    ArrayList<Integer> out = new ArrayList<Integer>();
-    synchronized (lock) {
-      for (Map.Entry<Integer, AlarmSpec> en : alarms.entrySet()) {
-        out.add(en.getKey());
-      }
-    }
-    return out;
-  }
-
-  @SimpleFunction(description = "Fallback polling alarm: list [index 1=epochMillis, "
-      + "2=intervalMillis (0 = sekali), 3=payload]. Kosong = tidak ada.")
-  public List<Object> GetAlarmInfo(int id) {
-    ArrayList<Object> out = new ArrayList<Object>();
-    synchronized (lock) {
-      AlarmSpec a = alarms.get(Integer.valueOf(id));
-      if (a == null) {
-        out.add(Long.valueOf(0));
-        out.add(Long.valueOf(0));
-        out.add("");
-        return out;
-      }
-      out.add(Long.valueOf(a.epoch));
-      out.add(Long.valueOf(a.interval));
-      out.add(a.payload == null ? "" : a.payload);
-    }
-    return out;
-  }
-
-  @SimpleFunction(description = "CALL: WAJIB dipanggil di Screen.Initialize (dan "
-      + "timer bila perlu): cek apakah aplikasi dibuka oleh alarm Tools_Task. "
-      + "Tanpa return: bila dibuka oleh alarm dan datanya baru, menembak AlarmFired.")
-  public void CheckStartupAlarm() {
-    int found = -1;
-    String pay = "";
-    try {
-      Intent it = activity.getIntent();
-      if (it != null && it.hasExtra("taskId")) {
-        found = it.getIntExtra("taskId", -1);
-        try {
-          pay = it.getStringExtra("payload");
-        } catch (Exception e) {
-          pay = "";
-        }
-        if (pay == null) {
-          pay = "";
-        }
-      }
-    } catch (Exception e) {
-      found = -1;
-    }
-    if (found > 0) {
-      synchronized (lock) {
-        lastFiredTaskId = found;
-        lastFiredPayload = pay;
-        lastFiredAt = System.currentTimeMillis();
-      }
-      boolean fresh;
-      synchronized (lock) {
-        fresh = found != lastDeliveredAlarmId;
-        if (fresh) {
-          lastDeliveredAlarmId = found;
-        }
-      }
-      if (fresh) {
-        try {
-          AlarmFired(found, pay);
-        } catch (Exception e) {
-          // abaikan
-        }
-      }
-      synchronized (lock) {
-        AlarmSpec a = alarms.get(Integer.valueOf(found));
-        if (a != null && a.interval <= 0) {
-          alarms.remove(Integer.valueOf(found));
-          updateActive(found);
-        }
-      }
-      try {
-        unpersistOneShot(found);
-      } catch (Exception e) {
-        // abaikan
-      }
-      return;
-    }
-  }
-
-  private void unpersistOneShot(int id) {
-    synchronized (lock) {
-      AlarmSpec a = alarms.get(Integer.valueOf(id));
-      if (a != null && a.interval > 0) {
-        return;
-      }
-    }
-    unpersistAlarm(id);
-  }
-
-  @SimpleFunction(description = "CALL: Pasang ulang SEMUA alarm tersimpan (habis "
-      + "reboot: WAJIB panggil di Screen.Initialize; alarm TIDAK hidup sendiri). "
-      + "Selesai menembak AlarmsRestored (jumlah dipasang ulang; 0 = tidak ada "
-      + "tersimpan).")
-  public void RestoreAlarms() {
-    int restored = 0;
-    try {
-      SharedPreferences p = prefs(context);
-      if (p == null) {
-        return;
-      }
-      Set<String> ids = null;
-      try {
-        ids = p.getStringSet("alarm_ids", new HashSet<String>());
-      } catch (Exception e) {
-        ids = new HashSet<String>();
-      }
-      if (ids == null) {
-        return;
-      }
-      ArrayList<String> copy = new ArrayList<String>(ids);
-      for (int i = 0; i < copy.size(); i = i + 1) {
-        int id = -1;
-        try {
-          id = Integer.parseInt(copy.get(i));
-        } catch (Exception e) {
-          continue;
-        }
-        if (id < 1) {
-          continue;
-        }
-        long epoch = p.getLong("epoch_" + id, 0);
-        long interval = p.getLong("interval_" + id, 0);
-        String pay = p.getString("payload_" + id, "");
-        boolean exact = p.getBoolean("exact_" + id, false);
-        if (epoch <= 0 && interval <= 0) {
-          continue;
-        }
-        long now = System.currentTimeMillis();
-        if (interval <= 0 && epoch < now) {
-          unpersistAlarm(id);
-          continue;
-        }
-        if (interval > 0 && epoch < now) {
-          epoch = now + interval;
-        }
-        AlarmSpec a = new AlarmSpec();
-        a.id = id;
-        a.epoch = epoch;
-        a.interval = interval;
-        a.payload = pay == null ? "" : pay;
-        a.exact = exact;
-        Ids.register(Ids.TASK, id);
-        boolean ok = armAlarm(a);
-        if (ok) {
-          synchronized (lock) {
-            alarms.put(Integer.valueOf(id), a);
-          }
-          persistAlarm(a);
-          Ids.setActive(Ids.TASK, id, true);
-          restored = restored + 1;
-        }
-      }
-      AlarmsRestored(restored);
-    } catch (Exception e) {
-      String m = e.getMessage();
-      Shared.err(this, "Alarm", 0, m == null ? "restore gagal" : m);
-    }
-  }
-
-  // ================= notifikasi + wake =================
-
-  @SimpleFunction(description = "SET: Tampilkan notifikasi ongoing (tetap) agar tugas "
-      + "penting tidak dibunuh sistem. Tap membuka aplikasi.")
-  public void SetShowOngoingNotification(int id, String title, String text) {
+  @SimpleFunction(description = "Tampilkan notifikasi ongoing ber-UniqueId "
+      + "selama job berjalan: Title + Text. Otomatis hilang saat job "
+      + "selesai/dibatalkan atau lewat SetHideOngoingNotification.")
+  public void SetShowOngoingNotification(int uniqueId, String title,
+      String text) {
     ensureChannel();
     final String t = title == null ? "" : title;
     final String x = text == null ? "" : text;
-    final int nid = id;
+    final int nid = uniqueId;
     try {
       activity.runOnUiThread(new Runnable() {
         public void run() {
@@ -1608,7 +994,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
             NotificationManager nm = (NotificationManager) context
                 .getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) {
-              Shared.err(Tools_Task.this, "Notification", nid,
+              Shared.err(Tools_Task.this, "Job", nid,
                   "layanan notifikasi tidak ada");
               return;
             }
@@ -1617,38 +1003,352 @@ public class Tools_Task extends AndroidNonvisibleComponent
             } else {
               nm.notify(nid, b.getNotification());
             }
+            synchronized (lock) {
+              shownNotifIds.add(Integer.valueOf(nid));
+            }
           } catch (SecurityException se) {
-            Shared.err(Tools_Task.this, "Notification", nid,
+            Shared.err(Tools_Task.this, "Job", nid,
                 "izin notifikasi belum diberikan");
           } catch (Exception e) {
             String m = e.getMessage();
-            Shared.err(Tools_Task.this, "Notification", nid,
+            Shared.err(Tools_Task.this, "Job", nid,
                 m == null ? "notifikasi gagal" : m);
           }
         }
       });
     } catch (Exception e) {
       String m = e.getMessage();
-      Shared.err(this, "Notification", nid, m == null ? "notifikasi gagal" : m);
+      Shared.err(this, "Job", nid,
+          m == null ? "notifikasi gagal" : m);
     }
   }
 
-  @SimpleFunction(description = "SET: Hapus notifikasi ongoing ber-id.")
-  public void SetHideOngoingNotification(int id) {
+  @SimpleFunction(description = "Sembunyikan notifikasi ongoing "
+      + "ber-UniqueId.")
+  public void SetHideOngoingNotification(int uniqueId) {
+    hideNotificationSilent(uniqueId);
+  }
+
+  // ================= alarm =================
+
+  private boolean scheduleAlarmRec(TaskStore.AlarmRec rec) {
     try {
-      NotificationManager nm = (NotificationManager) context
-          .getSystemService(Context.NOTIFICATION_SERVICE);
-      if (nm != null) {
-        nm.cancel(id);
+      if (TaskStore.isAlarmPresent(context, rec.id)) {
+        Shared.err(this, "Alarm", rec.id, "ID " + rec.id
+            + " masih terpasang di keluarga Alarm (CancelAlarm dulu)");
+        return false;
       }
+    } catch (Exception e) {
+      // abaikan
+    }
+    int res;
+    try {
+      res = TaskStore.scheduleAlarm(context, rec);
+    } catch (Exception e) {
+      res = 2;
+    }
+    if (res == 1) {
+      Shared.err(this, "Alarm", rec.id,
+          "izin alarm presisi belum diberikan; alarm dijadwalkan tidak presisi");
+      return true;
+    }
+    if (res == 2) {
+      Shared.err(this, "Alarm", rec.id, "alarm gagal dijadwalkan");
+      try {
+        TaskStore.cancelAlarm(context, rec.id);
+      } catch (Exception e) {
+        // abaikan
+      }
+      maybeDropExtras(rec.id);
+      return false;
+    }
+    return true;
+  }
+
+  @SimpleFunction(description = "Pasang alarm sistem sekali bunyi yang "
+      + "persisten: UniqueId + EpochMillis + Payload + Exact. Exact=true "
+      + "membutuhkan izin alarm presisi; bila belum diberikan alarm tetap "
+      + "dipasang tidak presisi disertai ErrorOccurred. Waktu yang sudah "
+      + "lewat berarti langsung bunyi. Alarm pulih otomatis setelah boot "
+      + "dan setelah paket diganti.")
+  public void ScheduleAlarm(int uniqueId, long epochMillis, String payload,
+      boolean exact) {
+    if (uniqueId < 1) {
+      Shared.err(this, "Alarm", uniqueId,
+          "id harus >= 1 (pakai CreateUniqueId dari Tools_Base)");
+      return;
+    }
+    TaskStore.AlarmRec rec = new TaskStore.AlarmRec();
+    rec.id = uniqueId;
+    rec.epoch = epochMillis <= 0
+        ? System.currentTimeMillis() + 1000 : epochMillis;
+    rec.interval = 0;
+    rec.payload = payload == null ? "" : payload;
+    rec.exact = exact;
+    rec.extrasEnc = "";
+    scheduleAlarmRec(rec);
+  }
+
+  @SimpleFunction(description = "Pasang alarm sistem berulang yang "
+      + "persisten: UniqueId + FirstEpochMillis + IntervalMillis + "
+      + "Payload. IntervalMillis minimal 1000. Ketepatan mengikuti "
+      + "kebijakan platform; alarm dijadwalkan ulang otomatis setelah "
+      + "tiap bunyi.")
+  public void ScheduleRepeatingAlarm(int uniqueId, long firstEpochMillis,
+      long intervalMillis, String payload) {
+    if (uniqueId < 1) {
+      Shared.err(this, "Alarm", uniqueId,
+          "id harus >= 1 (pakai CreateUniqueId dari Tools_Base)");
+      return;
+    }
+    if (intervalMillis < MIN_ALARM_INTERVAL) {
+      Shared.err(this, "Alarm", uniqueId,
+          "interval alarm berulang minimal 1000 ms");
+      return;
+    }
+    TaskStore.AlarmRec rec = new TaskStore.AlarmRec();
+    rec.id = uniqueId;
+    rec.epoch = firstEpochMillis <= 0
+        ? System.currentTimeMillis() + 1000 : firstEpochMillis;
+    rec.interval = intervalMillis;
+    rec.payload = payload == null ? "" : payload;
+    rec.exact = false;
+    rec.extrasEnc = "";
+    scheduleAlarmRec(rec);
+  }
+
+  @SimpleFunction(description = "Pasang alarm harian pada jam dinding: "
+      + "UniqueId + Hour (0-23) + Minute (0-59) + Payload. Bunyi pertama "
+      + "hari ini bila jamnya belum lewat, selain itu besok; lalu "
+      + "berulang tiap 24 jam. Jam/menit di luar rentang = ErrorOccurred.")
+  public void ScheduleDailyAt(int uniqueId, int hour, int minute,
+      String payload) {
+    if (uniqueId < 1) {
+      Shared.err(this, "Alarm", uniqueId,
+          "id harus >= 1 (pakai CreateUniqueId dari Tools_Base)");
+      return;
+    }
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+      Shared.err(this, "Alarm", uniqueId, "jam 0-23, menit 0-59");
+      return;
+    }
+    Calendar c = Calendar.getInstance();
+    c.set(Calendar.HOUR_OF_DAY, hour);
+    c.set(Calendar.MINUTE, minute);
+    c.set(Calendar.SECOND, 0);
+    c.set(Calendar.MILLISECOND, 0);
+    long epoch = c.getTimeInMillis();
+    if (epoch <= System.currentTimeMillis()) {
+      epoch = epoch + 86400000L;
+    }
+    TaskStore.AlarmRec rec = new TaskStore.AlarmRec();
+    rec.id = uniqueId;
+    rec.epoch = epoch;
+    rec.interval = 86400000L;
+    rec.payload = payload == null ? "" : payload;
+    rec.exact = false;
+    rec.extrasEnc = "";
+    scheduleAlarmRec(rec);
+  }
+
+  @SimpleFunction(description = "Cabut alarm sistem ber-UniqueId "
+      + "beserta simpanan persistennya. Diam tanpa event.")
+  public void CancelAlarm(int uniqueId) {
+    try {
+      TaskStore.cancelAlarm(context, uniqueId);
+    } catch (Exception e) {
+      // abaikan
+    }
+    maybeDropExtras(uniqueId);
+  }
+
+  @SimpleFunction(description = "Cabut semua alarm sistem beserta "
+      + "simpanan persistennya. Diam tanpa event.")
+  public void SetCancelAllAlarms() {
+    ArrayList<Integer> ids;
+    try {
+      ids = TaskStore.alarmIds(context);
+    } catch (Exception e) {
+      ids = new ArrayList<Integer>();
+    }
+    try {
+      TaskStore.cancelAllAlarms(context);
+    } catch (Exception e) {
+      // abaikan
+    }
+    for (int i = 0; i < ids.size(); i = i + 1) {
+      maybeDropExtras(ids.get(i).intValue());
+    }
+  }
+
+  @SimpleFunction(description = "True bila alarm sistem ber-UniqueId "
+      + "sedang terpasang.")
+  public boolean IsAlarmSet(int uniqueId) {
+    try {
+      return TaskStore.isAlarmPresent(context, uniqueId);
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  @SimpleFunction(description = "Daftar UniqueId semua alarm sistem yang "
+      + "terpasang, termasuk hasil pulihan boot.")
+  public List<Integer> GetPendingAlarmIds() {
+    try {
+      return TaskStore.alarmIds(context);
+    } catch (Exception e) {
+      return new ArrayList<Integer>();
+    }
+  }
+
+  @SimpleFunction(description = "List [EpochMillis berikutnya, Payload, "
+      + "Exact efektif, IntervalMillis]: interval 0 berarti sekali bunyi. "
+      + "List kosong bila alarm tidak terpasang.")
+  public List<Object> GetAlarmInfo(int uniqueId) {
+    ArrayList<Object> out = new ArrayList<Object>();
+    TaskStore.AlarmRec snap;
+    try {
+      snap = TaskStore.alarmSnapshot(context, uniqueId);
+    } catch (Exception e) {
+      snap = null;
+    }
+    if (snap == null) {
+      return out;
+    }
+    boolean exactEff = snap.exact && TaskStore.canExact(context);
+    out.add(Long.valueOf(snap.epoch));
+    out.add(snap.payload == null ? "" : snap.payload);
+    out.add(Boolean.valueOf(exactEff));
+    out.add(Long.valueOf(snap.interval));
+    return out;
+  }
+
+  // ================= extras per id =================
+
+  private void persistExtras(int id) {
+    HashMap<String, String> copy;
+    synchronized (lock) {
+      HashMap<String, String> mine = extrasAll.get(Integer.valueOf(id));
+      copy = mine == null ? new HashMap<String, String>()
+          : new HashMap<String, String>(mine);
+    }
+    String enc;
+    try {
+      enc = TaskStore.encodeExtras(copy);
+    } catch (Exception e) {
+      enc = "";
+    }
+    try {
+      TaskStore.setAlarmExtras(context, id, enc);
+    } catch (Exception e) {
+      // abaikan
+    }
+    try {
+      TaskStore.setJobExtras(context, id, enc);
     } catch (Exception e) {
       // abaikan
     }
   }
 
-  @SimpleFunction(description = "SET: Jaga CPU tetap hidup (wake-lock parsial) agar "
-      + "tugas tidak tidur. timeoutMillis 0 = sampai SetKeepAwake(false). "
-      + "Pakai seperlunya (boros baterai).")
+  private void maybeDropExtras(int id) {
+    synchronized (lock) {
+      if (tasks.containsKey(Integer.valueOf(id))) {
+        return;
+      }
+    }
+    try {
+      if (TaskStore.isAlarmPresent(context, id)
+          || TaskStore.isJobPresent(context, id)) {
+        return;
+      }
+    } catch (Exception e) {
+      return;
+    }
+    synchronized (lock) {
+      extrasAll.remove(Integer.valueOf(id));
+    }
+  }
+
+  @SimpleFunction(description = "Simpan/menimpa satu nilai extras untuk "
+      + "UniqueId (Key + Value). Berlaku lintas keluarga: untuk alarm/job "
+      + "nilai ikut persisten bersama induknya, untuk tugas hanya "
+      + "seumur proses. Key kosong diabaikan.")
+  public void SetTaskExtra(int uniqueId, String key, String value) {
+    String k = key == null ? "" : key.trim();
+    if (k.length() == 0) {
+      return;
+    }
+    String v = value == null ? "" : value;
+    synchronized (lock) {
+      Integer boxed = Integer.valueOf(uniqueId);
+      HashMap<String, String> mine = extrasAll.get(boxed);
+      if (mine == null) {
+        mine = new HashMap<String, String>();
+        extrasAll.put(boxed, mine);
+      }
+      mine.put(k, v);
+    }
+    persistExtras(uniqueId);
+  }
+
+  @SimpleFunction(description = "Baca extras UniqueId pada Key; "
+      + "DefaultValue dipakai bila key tidak ada.")
+  public String GetTaskExtra(int uniqueId, String key,
+      String defaultValue) {
+    String k = key == null ? "" : key.trim();
+    synchronized (lock) {
+      HashMap<String, String> mine =
+          extrasAll.get(Integer.valueOf(uniqueId));
+      if (mine != null) {
+        String hit = mine.get(k);
+        if (hit != null) {
+          return hit;
+        }
+      }
+    }
+    return defaultValue == null ? "" : defaultValue;
+  }
+
+  @SimpleFunction(description = "Daftar semua Key extras milik UniqueId.")
+  public List<String> GetTaskExtraKeys(int uniqueId) {
+    synchronized (lock) {
+      HashMap<String, String> mine =
+          extrasAll.get(Integer.valueOf(uniqueId));
+      if (mine == null) {
+        return new ArrayList<String>();
+      }
+      return new ArrayList<String>(mine.keySet());
+    }
+  }
+
+  @SimpleFunction(description = "Hapus satu Key extras milik UniqueId.")
+  public void RemoveTaskExtra(int uniqueId, String key) {
+    String k = key == null ? "" : key.trim();
+    synchronized (lock) {
+      HashMap<String, String> mine =
+          extrasAll.get(Integer.valueOf(uniqueId));
+      if (mine != null) {
+        mine.remove(k);
+      }
+    }
+    persistExtras(uniqueId);
+  }
+
+  @SimpleFunction(description = "Kosongkan semua extras milik UniqueId.")
+  public void SetClearTaskExtras(int uniqueId) {
+    synchronized (lock) {
+      extrasAll.remove(Integer.valueOf(uniqueId));
+    }
+    persistExtras(uniqueId);
+  }
+
+
+  // ================= wake-lock =================
+
+  @SimpleFunction(description = "Jaga CPU tetap hidup (wake-lock "
+      + "parsial) agar tugas tidak tidur. TimeoutMillis 0 berarti "
+      + "sampai SetKeepAwake(false) dipanggil. Pakai seperlunya "
+      + "(boros baterai).")
   public void SetKeepAwake(boolean on, long timeoutMillis) {
     try {
       if (on) {
@@ -1686,7 +1386,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
               wakeLock.acquire();
             }
           } catch (Exception e) {
-            String m = e.getMessage();
+            // abaikan
           }
         }
       } else {
@@ -1702,7 +1402,7 @@ public class Tools_Task extends AndroidNonvisibleComponent
         }
       }
     } catch (Exception e) {
-      String m = e.getMessage();
+      // abaikan
     }
   }
 
@@ -1717,148 +1417,167 @@ public class Tools_Task extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "Fallback polling untuk event ErrorOccurred: "
-      + "pesan error terakhir operasi ini (colok OpTask/OpAlarm/OpVar/OpNotification; "
-      + "kosong bila belum ada).")
-  public String LastError(String operation) {
-    return Shared.lastError(operation);
+  // ================= izin alarm presisi =================
+
+  @SimpleFunction(description = "Minta izin alarm presisi. Bila sudah "
+      + "diizinkan, GotPermission menyala dengan success=true; bila "
+      + "belum, layar Settings izin alarm exact dibuka dan "
+      + "GotPermission menyala dengan success=false. "
+      + "PermanentlyDenied selalu false untuk izin ini.")
+  public void SetExactAlarmPermission() {
+    final String perm = "android.permission.SCHEDULE_EXACT_ALARM";
+    boolean ok = false;
+    try {
+      ok = TaskStore.canExact(context);
+    } catch (Exception e) {
+      ok = false;
+    }
+    if (ok) {
+      GotPermission(true, perm, false, "");
+      return;
+    }
+    try {
+      if (Build.VERSION.SDK_INT >= 31) {
+        Intent it = new Intent(
+            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+        try {
+          it.setData(Uri.parse("package:" + context.getPackageName()));
+        } catch (Exception e) {
+          // abaikan
+        }
+        it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        context.startActivity(it);
+        GotPermission(false, perm, false,
+            "aktifkan izin alarm exact di Setelan aplikasi");
+      } else {
+        GotPermission(false, perm, false,
+            "exact-alarm tidak tersedia di OS ini");
+      }
+    } catch (Exception e) {
+      String m = e.getMessage();
+      GotPermission(false, perm, false,
+          m == null ? "gagal buka Settings" : m);
+    }
+  }
+
+  @SimpleFunction(description = "True bila boleh memasang alarm "
+      + "presisi (selalu true pada Android di bawah 12).")
+  public boolean IsExactAlarmAllowed() {
+    try {
+      return TaskStore.canExact(context);
+    } catch (Exception e) {
+      return false;
+    }
   }
 
   // ================= EVENTS =================
 
-  @SimpleEvent(description = "Tugas dalam-aplikasi dimulai: id + payload.")
-  public void TaskStarted(int id, String payload) {
-    Shared.fire(this, "TaskStarted",
-        Integer.valueOf(id), payload == null ? "" : payload);
-  }
-
-  @SimpleEvent(description = "Tugas berulang tick ke-n: id + tick + payload.")
-  public void TaskTick(int id, int tick, String payload) {
-    Shared.fire(this, "TaskTick",
-        Integer.valueOf(id), Integer.valueOf(tick),
+  @SimpleEvent(description = "Jadwal tugas diterima: UniqueId + Payload.")
+  public void TaskStarted(int uniqueId, String payload) {
+    Shared.fire(this, "TaskStarted", Integer.valueOf(uniqueId),
         payload == null ? "" : payload);
-    synchronized (lock) {
-      lastFiredTaskId = id;
-      lastFiredPayload = payload == null ? "" : payload;
-      lastFiredAt = System.currentTimeMillis();
-    }
   }
 
-  @SimpleEvent(description = "Tugas selesai: success + payload + message.")
-  public void TaskFinished(int id, boolean success, String payload,
+  @SimpleEvent(description = "Satu tick tugas berulang menyala: "
+      + "UniqueId + nomor tick (mulai 1) + Payload.")
+  public void TaskTick(int uniqueId, int tick, String payload) {
+    Shared.fire(this, "TaskTick", Integer.valueOf(uniqueId),
+        Integer.valueOf(tick), payload == null ? "" : payload);
+  }
+
+  @SimpleEvent(description = "Tugas selesai tepat sekali: UniqueId + "
+      + "Success + Payload + Message.")
+  public void TaskFinished(int uniqueId, boolean success, String payload,
       String message) {
-    Shared.fire(this, "TaskFinished",
-        Integer.valueOf(id), Boolean.valueOf(success),
-        payload == null ? "" : payload, message == null ? "" : message);
-    synchronized (lock) {
-      lastFiredTaskId = id;
-      lastFiredPayload = payload == null ? "" : payload;
-      lastFiredAt = System.currentTimeMillis();
-    }
+    Shared.fire(this, "TaskFinished", Integer.valueOf(uniqueId),
+        Boolean.valueOf(success), payload == null ? "" : payload,
+        message == null ? "" : message);
   }
 
-  @SimpleEvent(description = "Tugas dibatalkan: id.")
-  public void TaskCancelled(int id) {
-    Shared.fire(this, "TaskCancelled",
-        Integer.valueOf(id));
+  @SimpleEvent(description = "Tugas ber-UniqueId dibatalkan (tanpa "
+      + "TaskFinished menyusul).")
+  public void TaskCancelled(int uniqueId) {
+    Shared.fire(this, "TaskCancelled", Integer.valueOf(uniqueId));
   }
 
-  @SimpleEvent(description = "Alarm sistem bunyi (aplikasi dibuka oleh alarm): "
-      + "id + payload. Selalu cek juga via CheckStartupAlarm di Initialize.")
-  public void AlarmFired(int id, String payload) {
-    Shared.fire(this, "AlarmFired",
-        Integer.valueOf(id), payload == null ? "" : payload);
+  @SimpleEvent(description = "Job ber-UniqueId mulai berjalan (hanya "
+      + "menyala selama proses hidup): UniqueId + Payload.")
+  public void JobStarted(int uniqueId, String payload) {
+    Shared.fire(this, "JobStarted", Integer.valueOf(uniqueId),
+        payload == null ? "" : payload);
   }
 
-  @SimpleEvent(description = "Restore alarm selesai (hasil RestoreAlarms): "
-      + "jumlah alarm dipasang ulang (0 = tidak ada tersimpan). Habis reboot = "
-      + "panggil RestoreAlarms di Initialize, alarm TIDAK hidup sendiri.")
+  @SimpleEvent(description = "Job ber-UniqueId selesai (hanya "
+      + "menyala selama proses hidup): UniqueId + Success + Payload + "
+      + "Message. Status otoritatif tetap lewat GetJobStatus.")
+  public void JobFinished(int uniqueId, boolean success, String payload,
+      String message) {
+    Shared.fire(this, "JobFinished", Integer.valueOf(uniqueId),
+        Boolean.valueOf(success), payload == null ? "" : payload,
+        message == null ? "" : message);
+  }
+
+  @SimpleEvent(description = "Alarm sistem ber-UniqueId bunyi: "
+      + "UniqueId + Payload.")
+  public void AlarmFired(int uniqueId, String payload) {
+    Shared.fire(this, "AlarmFired", Integer.valueOf(uniqueId),
+        payload == null ? "" : payload);
+  }
+
+  @SimpleEvent(description = "Alarm tersimpan selesai dipulihkan "
+      + "otomatis setelah boot/penggantian paket: Count = jumlah alarm "
+      + "yang dipasang ulang.")
   public void AlarmsRestored(int count) {
     Shared.fire(this, "AlarmsRestored", Integer.valueOf(count));
   }
 
-  @SimpleEvent(description = "Hasil SetExactAlarmPermission Task (HANYA "
-      + "izin exact-alarm Task - tidak menembak untuk izin tools lain): success "
-      + "+ izin + pesan + permanentlyDenied. success=true = boleh pasang exact "
-      + "(lanjut). false + permanentlyDenied=false = belum boleh (Settings "
-      + "dibukakan - cek lagi via IsExactAlarmAllowed sepulangnya).")
+  @SimpleEvent(description = "Hasil permintaan izin alarm presisi: "
+      + "Success + Permission + PermanentlyDenied + Message.")
   public void GotPermission(boolean success, String permission,
-      String message, boolean permanentlyDenied) {
-    Shared.fire(this, "GotPermission", Boolean.valueOf(success), permission,
-        message, Boolean.valueOf(permanentlyDenied));
+      boolean permanentlyDenied, String message) {
+    Shared.fire(this, "GotPermission", Boolean.valueOf(success),
+        permission == null ? "" : permission,
+        Boolean.valueOf(permanentlyDenied),
+        message == null ? "" : message);
   }
 
-  @SimpleEvent(description = "SATU-SATUNYA error Tools_Task. component = nama "
-      + "operasi (bandingkan dengan blok OpTask/OpAlarm/OpVar/OpNotification; "
-      + "cth: if component = OpAlarm berarti error alarm). id = id terkait "
-      + "(0 bila umum).")
-  public void ErrorOccurred(String component, int id, String message) {
+  @SimpleEvent(description = "Error global Tools_Task: Component "
+      + "(OpTask/OpJob/OpAlarm) + UniqueId terkait (0 bila global) + "
+      + "Message.")
+  public void ErrorOccurred(String component, int uniqueId,
+      String message) {
     Shared.fire(this, "ErrorOccurred",
-        component, Integer.valueOf(id), message);
+        component == null ? "" : component, Integer.valueOf(uniqueId),
+        message == null ? "" : message);
   }
 
-  // ================= OP =================
+  // ================= error + operasi =================
 
-  @SimpleProperty(description = "Nama operasi Task (untuk if di ErrorOccurred: "
-      + "cth if component = OpTask berarti error tugas).",
+  @SimpleFunction(description = "Fallback polling untuk ErrorOccurred: "
+      + "pesan error terakhir operasi ini (colok OpTask/OpJob/OpAlarm; "
+      + "kosong bila belum ada).")
+  public String LastError(String operation) {
+    return Shared.lastError(operation == null ? "" : operation);
+  }
+
+  @SimpleProperty(description = "Nama operasi Task (untuk if di "
+      + "ErrorOccurred: cth if component = OpTask berarti error tugas).",
       category = PropertyCategory.BEHAVIOR)
   public String OpTask() {
     return "Task";
   }
 
-  @SimpleProperty(description = "Nama operasi Alarm (untuk if di ErrorOccurred: "
-      + "cth if component = OpAlarm berarti error alarm).",
+  @SimpleProperty(description = "Nama operasi Job (untuk if di "
+      + "ErrorOccurred: cth if component = OpJob berarti error job).",
+      category = PropertyCategory.BEHAVIOR)
+  public String OpJob() {
+    return "Job";
+  }
+
+  @SimpleProperty(description = "Nama operasi Alarm (untuk if di "
+      + "ErrorOccurred: cth if component = OpAlarm berarti error alarm).",
       category = PropertyCategory.BEHAVIOR)
   public String OpAlarm() {
     return "Alarm";
-  }
-
-  @SimpleProperty(description = "Nama operasi Var (untuk if di ErrorOccurred: "
-      + "cth if component = OpVar berarti error variabel).",
-      category = PropertyCategory.BEHAVIOR)
-  public String OpVar() {
-    return "Var";
-  }
-
-  @SimpleProperty(description = "Nama operasi Notification (untuk if di "
-      + "ErrorOccurred: cth if component = OpNotification berarti error notifikasi).",
-      category = PropertyCategory.BEHAVIOR)
-  public String OpNotification() {
-    return "Notification";
-  }
-
-  // ================= destroy =================
-
-  public void onDestroy() {
-    try {
-      synchronized (lock) {
-        for (Map.Entry<Integer, Task> en : tasks.entrySet()) {
-          try {
-            Task t = en.getValue();
-            if (t != null && t.runner != null && mainHandler != null) {
-              mainHandler.removeCallbacks(t.runner);
-            }
-          } catch (Exception e) {
-            // abaikan per-id
-          }
-        }
-      }
-    } catch (Exception e) {
-      // abaikan
-    }
-    try {
-      synchronized (lock) {
-        if (wakeLock != null && wakeLock.isHeld()) {
-          try {
-            wakeLock.release();
-          } catch (Exception e) {
-            // abaikan
-          }
-        }
-        wakeLock = null;
-      }
-    } catch (Exception e) {
-      // abaikan
-    }
   }
 }

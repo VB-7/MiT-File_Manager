@@ -43,20 +43,16 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 32,
-    description = "Tools_File: file/folder teks, salin/pindah/hapus/rename, direktori, izin "
-        + "storage 1 pintu (SetStoragePermission + cek + GotPermission), "
-        + "picker/opener, base64-ke-file, info ruang. Konvensi awalan: "
-        + "Is = boolean (colok ke if), Call = async + hasil lewat event, Set = tanpa "
-        + "feedback, Get = nilai balik sinkron. Semua path otomatis di-root ke "
-        + "/storage/emulated/0 (\"/Download/a.jpg\" jadi "
-        + "\"/storage/emulated/0/Download/a.jpg\"; absolut apa adanya). Salin/pindah "
-        + "digabung dua blok CopyOrMoveFile (1 file, ToPath fleksibel folder/file) + "
-        + "CopyOrMoveBatchFiles (banyak file, ToFolder satu untuk semua) + dialog duplikat. "
-        + "Izin kamera/mic/lokasi = CADANGAN RESMI untuk blok foto/rekam/lokasi (hadir "
-        + "mulai v21); hapus bila batal. Keluarga Open = panggil dunia luar: OpenFile + "
-        + "OpenFilePicker berperilaku Call (hasil lewat event), OpenAllFilesAccessSettings "
-        + "berperilaku Set (berangkat saja, tanpa feedback).",
+    version = 1,
+    description = "Tools_File V2: file/folder teks, salin/pindah/hapus/rename "
+        + "(satu pintu + batch dengan dialog duplikat), direktori, izin storage "
+        + "1 pintu (SetStoragePermission + cek + GotPermission), picker/opener, "
+        + "base64-ke-file, info ukuran/ruang, hash isi, dan kategori tipe. Semua "
+        + "path otomatis di-root ke /storage/emulated/0 (/Download/a.jpg menjadi "
+        + "/storage/emulated/0/Download/a.jpg; absolut apa adanya). Konvensi: "
+        + "Is = cek boolean; Call = async + hasil lewat event; Set = langsung; "
+        + "Get = nilai balik sinkron. Kegagalan lewat ErrorOccurred + "
+        + "LastError(op); pasangan Op* untuk if di ErrorOccurred.",
     category = ComponentCategory.EXTENSION,
     nonVisible = true,
     androidMinSdk = 21,
@@ -2071,7 +2067,7 @@ public class Tools_File extends AndroidNonvisibleComponent
       + "-1 = tidak ada/gagal/unit tak dikenal. Folder = total isi rekursif "
       + "(folder besar bisa lambat).")
   public double GetFileSize(String path,
-      @Options(SizeUnit.class) String unit) {
+      String unit) {
     int ti = Shared.sizeUnitIndex(unit);
     if (ti < 0) {
       return -1;
@@ -2251,9 +2247,9 @@ public class Tools_File extends AndroidNonvisibleComponent
     return "";
   }
 
-  @SimpleFunction(description = "Sisa ruang kosong (byte) di kartu SD "
+  @SimpleFunction(description = "GET: Sisa ruang kosong (byte) di kartu SD "
       + "(/storage/emulated/0). -1 bila gagal dibaca.")
-  public long FreeSpace() {
+  public long GetFreeSpace() {
     try {
       File r = rootedFile("");
       if (r == null) {
@@ -2265,9 +2261,9 @@ public class Tools_File extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "Total kapasitas (byte) kartu SD "
+  @SimpleFunction(description = "GET: Total kapasitas (byte) kartu SD "
       + "(/storage/emulated/0). -1 bila gagal.")
-  public long TotalSpace() {
+  public long GetTotalSpace() {
     try {
       File r = rootedFile("");
       if (r == null) {
@@ -2559,7 +2555,7 @@ public class Tools_File extends AndroidNonvisibleComponent
       + "blok = di if. Path seperti IsFileOrDirectoryExists (asset "
       + "didukung). File tidak ada/algoritma salah/baca gagal = teks kosong "
       + "+ ErrorOccurred.")
-  public String GetFileHash(String path, @Options(Type.class) String algorithm) {
+  public String GetFileHash(String path, String algorithm) {
     try {
       String algo = Shared.clean(algorithm).toUpperCase(java.util.Locale.US)
           .replace("-", "").replace(" ", "");
@@ -2641,7 +2637,7 @@ public class Tools_File extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "GET: Daftar file (path lengkap) yang kategorinya "
-      + "cocok. type = Helper FileCategory (boleh alias teks Indonesia: "
+      + "cocok. type = teks bebas (image/audio/video/text/archive/document/pdf/apk/unknown; boleh alias Indonesia: "
       + "gambar/musik/video/teks/arsip/dokumen; pdf = khusus pdf saja, "
       + "sub-tipe document; alias lama vidio tetap "
       + "diterima) atau salah satu blok TypeImage/dll. recursive = sertakan isi "
@@ -2650,7 +2646,7 @@ public class Tools_File extends AndroidNonvisibleComponent
       + "Tools_Compress (baca isi); bila kecepatan penting pakai GetFileType "
       + "(baca nama).")
   public List<String> GetFilesByType(String folder,
-      @Options(FileCategory.class) String type, boolean recursive) {
+      String type, boolean recursive) {
     ArrayList<String> out = new ArrayList<String>();
     String cat = Shared.normCategory(type);
     if (cat.length() == 0) {
@@ -2708,7 +2704,7 @@ public class Tools_File extends AndroidNonvisibleComponent
       + "kategori type. Tipe tak dikenal = list kosong + error. "
       + "Olah string saja.")
   public List<String> GetExtensionsForType(
-      @Options(FileCategory.class) String type) {
+      String type) {
     String cat = Shared.normCategory(type);
     if (cat.length() == 0) {
       Shared.err(this, "File", 0, "tipe tidak dikenal: "
@@ -2941,7 +2937,7 @@ public class Tools_File extends AndroidNonvisibleComponent
   @SimpleFunction(description = "Buka pemilih file. mimeType contoh: image/* "
       + "(kosong = semua). Hasil lewat AfterFilePicked (uri + path + nama "
       + "file). Satu picker per saat.")
-  public void OpenFilePicker(@Options(PickMimeType.class) String mimeType) {
+  public void OpenFilePicker(String mimeType) {
     if (!Shared.claimSlot("pick")) {
       Shared.err(this, "Pick", 0, "picker sudah dibuka");
       return;
@@ -2969,7 +2965,7 @@ public class Tools_File extends AndroidNonvisibleComponent
       + "contoh: audio/* (kosong = semua). Hasil lewat AfterMultiFilePicked "
       + "(3 list sejajar: uri + path absolut + nama file). Satu picker "
       + "per saat.")
-  public void OpenMultiFilePicker(@Options(PickMimeType.class) String mimeType) {
+  public void OpenMultiFilePicker(String mimeType) {
     if (!Shared.claimSlot("pick")) {
       Shared.err(this, "Pick", 0, "picker sudah dibuka");
       return;

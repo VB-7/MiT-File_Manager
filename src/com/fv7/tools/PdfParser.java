@@ -56,7 +56,14 @@ final class PdfParser {
   static final class Doc {
     String title = "";
     String author = "";
+    String subject = "";
+    String keywords = "";
+    String creator = "";
+    String producer = "";
+    String creationDate = "";
+    String modDate = "";
     ArrayList<Page> pages = new ArrayList<Page>();
+    ArrayList<Object[]> outline = new ArrayList<Object[]>();
   }
 
   /** Batas ukuran file (120 MB) agar HP kentang tidak OOM. */
@@ -283,6 +290,12 @@ final class PdfParser {
     if (info != null) {
       doc.title = textString(r.resolve(info.get("Title")));
       doc.author = textString(r.resolve(info.get("Author")));
+      doc.subject = textString(r.resolve(info.get("Subject")));
+      doc.keywords = textString(r.resolve(info.get("Keywords")));
+      doc.creator = textString(r.resolve(info.get("Creator")));
+      doc.producer = textString(r.resolve(info.get("Producer")));
+      doc.creationDate = textString(r.resolve(info.get("CreationDate")));
+      doc.modDate = textString(r.resolve(info.get("ModDate")));
     }
     Map<String, Object> pages = r.asDict(r.resolve(catalog.get("Pages")));
     if (pages == null) {
@@ -307,6 +320,11 @@ final class PdfParser {
         pg.text = "";
       }
       doc.pages.add(pg);
+    }
+    try {
+      fillOutline(r, catalog, pageDicts, doc);
+    } catch (Exception e) {
+      // outline opsional: kegagalan tidak menggagalkan parse
     }
     return doc;
   }
@@ -335,6 +353,77 @@ final class PdfParser {
     } catch (Exception e) {
       return "";
     }
+  }
+
+  // ================= outline (daftar isi) =================
+
+  private static void fillOutline(Reader r, Map<String, Object> catalog,
+      ArrayList<Map<String, Object>> pageDicts, Doc doc) {
+    Map<String, Object> outlines =
+        r.asDict(r.resolve(catalog.get("Outlines")));
+    if (outlines == null) {
+      return;
+    }
+    Map<String, Object> first =
+        r.asDict(r.resolve(outlines.get("First")));
+    collectOutline(r, first, pageDicts, doc.outline, 0,
+        new ArrayList<Map<String, Object>>());
+  }
+
+  private static void collectOutline(Reader r, Map<String, Object> item,
+      ArrayList<Map<String, Object>> pageDicts, ArrayList<Object[]> out,
+      int depth, ArrayList<Map<String, Object>> visited) {
+    Map<String, Object> cur = item;
+    while (cur != null && depth <= 60) {
+      boolean seen = false;
+      for (int i = 0; i < visited.size(); i = i + 1) {
+        if (visited.get(i) == cur) {
+          seen = true;
+          break;
+        }
+      }
+      if (seen) {
+        return;
+      }
+      visited.add(cur);
+      String title = textString(r.resolve(cur.get("Title")));
+      int pageNum = outlinePageOf(r, cur, pageDicts);
+      if (pageNum >= 1) {
+        out.add(new Object[] {title, Integer.valueOf(pageNum)});
+      }
+      Map<String, Object> child =
+          r.asDict(r.resolve(cur.get("First")));
+      if (child != null) {
+        collectOutline(r, child, pageDicts, out, depth + 1, visited);
+      }
+      cur = r.asDict(r.resolve(cur.get("Next")));
+    }
+  }
+
+  private static int outlinePageOf(Reader r, Map<String, Object> item,
+      ArrayList<Map<String, Object>> pageDicts) {
+    Object dest = r.resolve(item.get("Dest"));
+    if (!(dest instanceof List) || ((List<Object>) dest).isEmpty()) {
+      Map<String, Object> act = r.asDict(r.resolve(item.get("A")));
+      if (act != null) {
+        dest = r.resolve(act.get("D"));
+      }
+    }
+    if (!(dest instanceof List) || ((List<Object>) dest).isEmpty()) {
+      return 0;
+    }
+    Object ref = ((List<Object>) dest).get(0);
+    Map<String, Object> pageDict = r.asDict(r.resolve(ref));
+    if (pageDict == null) {
+      return 0;
+    }
+    for (int i = 0; i < pageDicts.size(); i = i + 1) {
+      Map<String, Object> pd = pageDicts.get(i);
+      if (pd == pageDict || pd.equals(pageDict)) {
+        return i + 1;
+      }
+    }
+    return 0;
   }
 
   // ================= kumpul halaman =================

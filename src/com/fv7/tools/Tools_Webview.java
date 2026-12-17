@@ -89,21 +89,16 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 15,
-    description = "Tools_Webview: webview ber-id ala Sunny Gupta v13 (blueprint "
-        + "dicuri + disempurnakan, bukan fork). ID NUMBER dua arah (masuk/keluar "
-        + "number, tanpa +0), simpan URUT PEMBUATAN + Current/Previous/First/"
-        + "Last/List. Alias + properti + event Sunny v13 dipulihkan penuh "
-        + "(current-based tetap current-based). WebViewClient/WebChromeClient, "
-        + "JS bridge AppInventor, upload file, download event, izin, "
-        + "geolokasi, dialog JS, SSL, HTTP-auth, deep-link, asset MIT. "
-        + "AdBlock TERGABUNG di sini (network + whitelist + cosmetic "
-        + "injeksi + scriptlet popup/antiadblock/overlay/redirect): cukup "
-        + "Set sekali, semua webview otomatis terlindungi. Tools_AdBlock "
-        + "lama tetap jalan (kompatibilitas proyek lama). "
-        + "Input fleksibel: list ATAU teks. Konvensi: Is = "
-        + "boolean, Call = async + event, Set = diam (gagal via ErrorOccurred), "
-        + "Get = sync.",
+    version = 1,
+    description = "Tools_Webview V2: banyak webview ber-ID di dalam layout "
+        + "(CreateWebView -> UseWebView -> tampil -> GoToUrl), kontrol "
+        + "navigasi/JS/cookies, dialog JS, izin web, unduhan, shortcut, find, "
+        + "deep-link, header khusus, fullscreen video, dan AdBlock bawaan "
+        + "otomatis (BlockAds: unduh/simpan privat/update otomatis, klasifikasi "
+        + "per item). Blok tanpa ID berlaku pada CURRENT (webview terakhir yang "
+        + "dipakai via UseWebView). Konvensi: Is = cek boolean; Call = async + "
+        + "hasil lewat event; Set = langsung; Get = nilai balik sinkron. "
+        + "Kegagalan lewat ErrorOccurred + LastError(OpWebView).",
     category = ComponentCategory.EXTENSION,
     nonVisible = true,
     androidMinSdk = 21,
@@ -459,8 +454,48 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     return -1;
   }
 
+  private static final java.util.List<Integer> heldIds =
+      new java.util.ArrayList<Integer>();
+  private static final Map<Integer, Boolean> cookiesBlockedById =
+      new java.util.LinkedHashMap<Integer, Boolean>();
+  private static int lastTouchedId = -1;
+  private static volatile String webviewOrientation = "auto";
+
+  private static void removeHeld(int id) {
+    synchronized (viewLock) {
+      heldIds.remove(Integer.valueOf(id));
+      cookiesBlockedById.remove(Integer.valueOf(id));
+      if (lastTouchedId == id) {
+        lastTouchedId = -1;
+      }
+    }
+  }
+
+  private static int orientationLockValue() {
+    String o = webviewOrientation;
+    if ("portrait".equals(o)) {
+      return android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+    }
+    if ("landscape".equals(o)) {
+      return android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
+    }
+    return android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+  }
+
   private int curId() {
-    return Ids.currentOf(Ids.WEBVIEW);
+    synchronized (viewLock) {
+      if (lastTouchedId >= 1
+          && holders.containsKey(Integer.valueOf(lastTouchedId))) {
+        return lastTouchedId;
+      }
+      for (int i = heldIds.size() - 1; i >= 0; i = i - 1) {
+        int hid = heldIds.get(i).intValue();
+        if (holders.containsKey(Integer.valueOf(hid))) {
+          return hid;
+        }
+      }
+      return -1;
+    }
   }
 
   private Holder curHolder() {
@@ -747,7 +782,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     protected void onScrollChanged(int l, int t, int oldl, int oldt) {
       super.onScrollChanged(l, t, oldl, oldt);
       try {
-        OnScrollChanged(wid, d2p(l), d2p(t), d2p(oldl), d2p(oldt),
+        ScrollChanged(wid, d2p(l), d2p(t), d2p(oldl), d2p(oldt),
             canScrollHorizontally(-1), canScrollHorizontally(1));
       } catch (Exception e) {
         // abaikan
@@ -1278,7 +1313,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       } catch (Exception e) {
         code = -1;
       }
-      OnSslError(wid, code);
+      SslError(wid, code);
       OnReceivedSslError(code);
     }
 
@@ -1291,7 +1326,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       }
       String hh = host == null ? "" : host;
       String rr = realm == null ? "" : realm;
-      OnHttpAuthRequest(wid, hh, rr);
+      HttpAuthRequest(wid, hh, rr);
       OnReceivedHttpAuthRequest(wid, hh, rr);
     }
 
@@ -1320,7 +1355,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
         } catch (Exception e) {
           u = "";
         }
-        OnNewWindowRequest(wid, u, isDialog, isUserGesture);
+        NewWindowRequested(wid, u, isDialog, isUserGesture);
         return true;
       } catch (Exception e) {
         return false;
@@ -1330,7 +1365,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     public void onCloseWindow(WebView view) {
       int wid = holderId(view);
       if (wid > 0) {
-        OnCloseWindowRequest(wid);
+        CloseWindowRequested(wid);
       }
     }
 
@@ -1343,7 +1378,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
         h.reSendMsg = resend;
       }
       if (wid > 0) {
-        OnFormResubmission(wid);
+        FormResubmission(wid);
       }
     }
   }
@@ -1373,7 +1408,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
         } catch (Exception e) {
           lvl = "";
         }
-        int cur = Ids.currentOf(Ids.WEBVIEW);
+        int cur = curId();
         Tools_Webview.this.ConsoleMessage(cur, m, line, src);
         Tools_Webview.this.OnConsoleMessage(m, line, src, lvl);
       } catch (Exception e) {
@@ -1418,7 +1453,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
         }
         return;
       }
-      int cur = Ids.currentOf(Ids.WEBVIEW);
+      int cur = curId();
       Holder h = holderOf(cur);
       if (h != null) {
         h.permReq = request;
@@ -1432,7 +1467,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       } catch (Exception e) {
         // abaikan
       }
-      OnWebPermissionRequest(cur, perms);
+      WebPermissionRequest(cur, perms);
       OnPermissionRequest(perms);
     }
 
@@ -1446,13 +1481,13 @@ public class Tools_Webview extends AndroidNonvisibleComponent
         }
         return;
       }
-      int cur = Ids.currentOf(Ids.WEBVIEW);
+      int cur = curId();
       Holder h = holderOf(cur);
       if (h != null) {
         h.geoCb = cb;
         h.geoOrigin = origin == null ? "" : origin;
       }
-      OnGeolocationRequested(cur, origin == null ? "" : origin);
+      GeolocationRequested(cur, origin == null ? "" : origin);
     }
 
     public boolean onJsAlert(WebView view, String url, String message,
@@ -1462,7 +1497,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       if (h != null) {
         h.jsAlert = result;
       }
-      OnJsAlert(wid, url == null ? "" : url,
+      JsAlert(wid, url == null ? "" : url,
           message == null ? "" : message);
       return true;
     }
@@ -1474,7 +1509,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       if (h != null) {
         h.jsConfirm = result;
       }
-      OnJsConfirm(wid, url == null ? "" : url,
+      JsConfirm(wid, url == null ? "" : url,
           message == null ? "" : message);
       return true;
     }
@@ -1486,14 +1521,14 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       if (h != null) {
         h.jsPrompt = result;
       }
-      OnJsPrompt(wid, url == null ? "" : url,
+      JsPrompt(wid, url == null ? "" : url,
           message == null ? "" : message, def == null ? "" : def);
       return true;
     }
 
     public void onShowCustomView(View v,
         WebChromeClient.CustomViewCallback cb) {
-      OnShowCustomView();
+      CustomViewShown();
       try {
         if (mCustomView != null) {
           onHideCustomView();
@@ -1514,14 +1549,14 @@ public class Tools_Webview extends AndroidNonvisibleComponent
             | View.SYSTEM_UI_FLAG_IMMERSIVE;
         activity.getWindow().getDecorView().setSystemUiVisibility(full);
         activity.setRequestedOrientation(
-            ActivityInfo.SCREEN_ORIENTATION_USER);
+            orientationLockValue());
       } catch (Exception e) {
         // abaikan
       }
     }
 
     public void onHideCustomView() {
-      OnHideCustomView();
+      CustomViewHidden();
       try {
         if (mCustomView != null) {
           ((FrameLayout) activity.getWindow().getDecorView())
@@ -1536,7 +1571,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
           mCustomCb = null;
         }
         activity.setRequestedOrientation(
-            ActivityInfo.SCREEN_ORIENTATION_USER);
+            orientationLockValue());
       } catch (Exception e) {
         // abaikan
       }
@@ -1573,8 +1608,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
         // abaikan
       }
     }
-    Ids.setActive(Ids.WEBVIEW, id, false);
-    Ids.unregister(Ids.WEBVIEW, id);
+    removeHeld(id);
   }
 
   public static void clearByView(View root) {
@@ -1616,9 +1650,9 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   // ================= blok: tampil + id =================
 
-  @SimpleFunction(description = "Buat id webview unik baru (Number, siap pakai "
+  @SimpleFunction(description = "GET: Buat id webview unik baru (Number, siap pakai "
       + "ke CreateWebView). URUT PEMBUATAN.")
-  public int CreateWebViewId() {
+  public int CreateUniqueIdWebview() {
     int id = Ids.createFor(Ids.WEBVIEW);
     if (id < 1) {
       Shared.err(this, "WebView", 0, "gagal buat id");
@@ -1673,41 +1707,44 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "Semua id webview (URUT PEMBUATAN, index 1 = "
       + "pertama dibuat). Number semua.")
-  public List<Integer> GetWebViewIds() {
-    return Ids.idsOf(Ids.WEBVIEW);
+  public List<Integer> GetListUniqueIdsWebview() {
+    synchronized (viewLock) {
+      return new ArrayList<Integer>(heldIds);
+    }
   }
 
-  @SimpleFunction(description = "Id webview yang terdaftar (URUT PEMBUATAN). "
-      + "Kecuali yang sudah di-Remove.")
-  public List<Integer> GetActiveWebViewIds() {
-    return Ids.activeIdsOf(Ids.WEBVIEW);
-  }
 
   @SimpleFunction(description = "Id webview terakhir dibuat/ditampil. -1 bila "
       + "kosong. Number.")
-  public int CurrentWebViewId() {
-    return Ids.currentOf(Ids.WEBVIEW);
+  public int GetCurrentActiveIdWebview() {
+    return curId();
   }
 
   @SimpleFunction(description = "Id index 1 = PERTAMA DIBUAT. -1 bila kosong.")
-  public int GetFirstWebViewId() {
-    return Ids.firstOf(Ids.WEBVIEW);
+  public int GetFirstUniqueIdWebview() {
+    synchronized (viewLock) {
+      return heldIds.isEmpty() ? -1 : heldIds.get(0).intValue();
+    }
   }
 
-  @SimpleFunction(description = "Id TERAKHIR DIBUAT. -1 bila kosong.")
-  public int GetLastWebViewId() {
-    return Ids.lastOf(Ids.WEBVIEW);
-  }
 
   @SimpleFunction(description = "Id yang dibuat TEPAT SEBELUM id ini. -1 bila "
       + "tidak ada. Number.")
-  public int GetPreviousWebViewId(int id) {
-    return Ids.previousOf(Ids.WEBVIEW, id);
+  public int GetPreviousUniqueIdWebview(int id) {
+    synchronized (viewLock) {
+      int idx = heldIds.indexOf(Integer.valueOf(id));
+      if (idx <= 0) {
+        return -1;
+      }
+      return heldIds.get(idx - 1).intValue();
+    }
   }
 
   @SimpleFunction(description = "True bila id webview ini masih ada. Number.")
   public boolean IsWebViewIdActive(int id) {
-    return Ids.isActive(Ids.WEBVIEW, id);
+    synchronized (viewLock) {
+      return heldIds.contains(Integer.valueOf(id));
+    }
   }
 
   // ================= blok: sumber + navigasi =================
@@ -2047,89 +2084,10 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   // ================= blok: setting ringan =================
 
-  @SimpleFunction(description = "SET: nyala/mati JavaScript webview ber-id. "
-      + "Tanpa feedback.")
-  public void SetWebViewJavaScript(final int id, final boolean enabledNow) {
-    final WebView w = viewOf(id);
-    if (w == null) {
-      Shared.err(this, "WebView", id, "id tidak ada");
-      return;
-    }
-    try {
-      form.runOnUiThread(new Runnable() {
-        public void run() {
-          try {
-            w.getSettings().setJavaScriptEnabled(enabledNow);
-          } catch (Exception e) {
-            // abaikan
-          }
-        }
-      });
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
 
-  @SimpleFunction(description = "True bila JavaScript webview ber-id nyala.")
-  public boolean IsWebViewJavaScript(int id) {
-    try {
-      WebView w = viewOf(id);
-      return w != null && w.getSettings().getJavaScriptEnabled();
-    } catch (Exception e) {
-      return false;
-    }
-  }
 
-  @SimpleFunction(description = "SET: mode desktop webview ber-id (tukar "
-      + "Android/Mobile di user-agent). Tanpa feedback.")
-  public void SetWebViewDesktop(final int id, final boolean desktop) {
-    final WebView w = viewOf(id);
-    if (w == null) {
-      Shared.err(this, "WebView", id, "id tidak ada");
-      return;
-    }
-    try {
-      form.runOnUiThread(new Runnable() {
-        public void run() {
-          try {
-            String ua = w.getSettings().getUserAgentString();
-            if (ua == null || ua.length() == 0) {
-              ua = mobileUa;
-            }
-            if (desktop) {
-              ua = ua.replace("Android", "diordnA").replace("Mobile",
-                  "eliboM");
-            } else {
-              ua = ua.replace("diordnA", "Android").replace("eliboM",
-                  "Mobile");
-            }
-            w.getSettings().setUserAgentString(ua);
-          } catch (Exception e) {
-            // abaikan
-          }
-        }
-      });
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
 
-  @SimpleFunction(description = "SET: AdBlock webview ber-id (true = ikut "
-      + "Tools_AdBlock global). Tanpa feedback.")
-  public void SetWebViewAdBlock(int id, boolean useAdBlock) {
-    Holder h = holderOf(id);
-    if (h == null) {
-      Shared.err(this, "WebView", id, "id tidak ada");
-      return;
-    }
-    h.adBlock = useAdBlock;
-  }
 
-  @SimpleFunction(description = "True bila AdBlock webview ber-id nyala.")
-  public boolean IsWebViewAdBlock(int id) {
-    Holder h = holderOf(id);
-    return h != null && h.adBlock;
-  }
 
   // ================= blok: upload + dialog + izin =================
 
@@ -2211,7 +2169,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       + "true = grant, false = deny. Beda dengan GrantPermission (berbasis teks).")
   public void GrantWebPermission(boolean grant) {
     try {
-      int cur = Ids.currentOf(Ids.WEBVIEW);
+      int cur = curId();
       Holder h = holderOf(cur);
       if (h == null || h.permReq == null) {
         return;
@@ -2230,7 +2188,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   @SimpleFunction(description = "Jawab geolokasi webview aktif.")
   public void AllowGeolocation(boolean allow, boolean remember) {
     try {
-      int cur = Ids.currentOf(Ids.WEBVIEW);
+      int cur = curId();
       Holder h = holderOf(cur);
       if (h == null || h.geoCb == null) {
         return;
@@ -2324,22 +2282,31 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "Buat + tampilkan webview kosong ber-id ke layout "
-      + "(MATCH_PARENT, about:blank). Id NUMBER (pakai CreateWebViewId). "
-      + "Ukuran via SetWebViewSize; muat link via GoToUrl(id, url). "
-      + "Sukses menembak WebViewShown; gagal via ErrorOccurred.")
-  public void CreateWebView(final AndroidViewComponent container, final int id) {
+  @SimpleFunction(description = "CALL: Membuat pondasi webview ber-ID di layout. "
+      + "Belum menjadi current dan Visible false. Urutan pakai: CreateWebView -> "
+      + "UseWebView (jadi current) -> SetWebViewVisible(true) -> GoToUrl. "
+      + "Sukses menembak WebViewCreated; gagal detail via ErrorOccurred.")
+  public void CreateWebView(final int id, final AndroidViewComponent container) {
     if (id < 1) {
-      Shared.err(this, "WebView", id, "id harus >= 1 (pakai CreateWebViewId)");
+      Shared.err(this, "WebView", id, "id harus >= 1 (pakai CreateUniqueIdWebview)");
       return;
     }
-    if (!Ids.register(Ids.WEBVIEW, id)) {
+    boolean dupHeld = false;
+    synchronized (viewLock) {
+      if (heldIds.contains(Integer.valueOf(id))) {
+        dupHeld = true;
+      } else {
+        heldIds.add(Integer.valueOf(id));
+      }
+    }
+    if (dupHeld) {
       Shared.err(this, "WebView", id, "ID " + id + " sedang dipakai webview lain");
       return;
     }
     synchronized (viewLock) {
       Holder old = holders.get(Integer.valueOf(id));
       if (old != null && old.view != null) {
+        removeHeld(id);
         Shared.err(this, "WebView", id, "ID " + id + " masih tampil "
             + "(Remove dulu)");
         return;
@@ -2351,8 +2318,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
           try {
             ViewGroup vg = groupOf(container);
             if (vg == null) {
-              Ids.setActive(Ids.WEBVIEW, id, false);
-              Ids.unregister(Ids.WEBVIEW, id);
+              removeHeld(id);
               Shared.err(Tools_Webview.this, "WebView", id,
                   "layout tidak valid");
               return;
@@ -2368,13 +2334,12 @@ public class Tools_Webview extends AndroidNonvisibleComponent
             ViewGroup.LayoutParams lp = new ViewGroup.LayoutParams(
                 mitToAndroidSize(-2), mitToAndroidSize(-2));
             vg.addView(w, lp);
-            Ids.setActive(Ids.WEBVIEW, id, true);
+            w.setVisibility(View.GONE);
             loadSource(w, "about:blank");
-            WebViewShown(id, "about:blank");
+            WebViewCreated(true, id, "webview berhasil dibuat");
           } catch (Exception e) {
             String m = e.getMessage();
-            Ids.setActive(Ids.WEBVIEW, id, false);
-            Ids.unregister(Ids.WEBVIEW, id);
+            removeHeld(id);
             Shared.err(Tools_Webview.this, "WebView", id,
                 m == null ? "gagal tampil" : m);
           }
@@ -2382,8 +2347,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       });
     } catch (Exception e) {
       String m = e.getMessage();
-      Ids.setActive(Ids.WEBVIEW, id, false);
-      Ids.unregister(Ids.WEBVIEW, id);
+      removeHeld(id);
       Shared.err(this, "WebView", id, m == null ? "gagal tampil" : m);
     }
     // Plug-and-play: bila AdBlock global sudah nyala tapi data masih kosong,
@@ -2391,218 +2355,141 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     Tools_AdBlock.ensureCoverage(null);
   }
 
+  // ================= V2: usul id + cookies + orientasi + hitungan adblock =================
 
-  // ================= AdBlock (mesin gabung: 1x set, semua id otomatis) =================
-
-  @SimpleProperty(description = "Mode update (Manual/TiapBuka/Harian/"
-      + "Mingguan/Auto).")
-  public String AdBlockUpdateMode() {
-    return Tools_AdBlock.updateMode;
-  }
-
-  @SimpleProperty(description = "SET hijau: mode update (Manual / TiapBuka / "
-      + "Harian / Mingguan / Auto-ikut-pembuat). Auto = hormati `! Expires:` "
-      + "tiap list, fallback Harian. Salah via ErrorOccurred.")
-  public void AdBlockUpdateMode(@Options(AdBlockUpdateMode.class) String mode) {
-    String t = mode == null ? "" : mode.trim().toLowerCase();
-    boolean known = t.equals("manual") || t.equals("tiapbuka")
-        || t.equals("tiap buka") || t.equals("setiap buka")
-        || t.equals("onopen") || t.equals("harian") || t.equals("daily")
-        || t.equals("hari") || t.equals("mingguan") || t.equals("weekly")
-        || t.equals("minggu") || t.equals("auto") || t.equals("otomatis")
-        || t.equals("ikut pembuat");
-    if (!known) {
-      Shared.err(this, "AdBlock", 0,
-          "mode tidak dikenal: " + (mode == null ? "" : mode));
-      return;
-    }
-    Tools_AdBlock.updateMode = Tools_AdBlock.normMode(mode);
-    Tools_AdBlock.savePrefs();
-  }
-
-  @SimpleFunction(description = "Mode update sekarang (Manual/TiapBuka/Harian/"
-      + "Mingguan/Auto). Sama isi dengan properti AdBlockUpdateMode.")
-  public String GetAdBlockUpdateMode() {
-    return Tools_AdBlock.updateMode;
-  }
-
-  @SimpleProperty(description = "True bila mesin AdBlock global sedang nyala. "
-      + "Sama isi dengan properti BlockAds.")
-  public boolean AdBlock() {
-    return Tools_AdBlock.enabled;
-  }
-
-  @SimpleFunction(description = "True bila mesin AdBlock global sedang "
-      + "nyala. Sama isi dengan properti AdBlock.")
-  public boolean IsAdBlockEnabled() {
-    return Tools_AdBlock.enabled;
-  }
-
-  @SimpleFunction(description = "CALL: download + gabung SEMUA sumber (26 bawaan "
-      + "atau custom via SetAdBlockSources) + pisah ke 4 ember. Hasil lewat "
-      + "AdBlockUpdated(success, totalHost, totalRule, totalWhite, "
-      + "totalCosmetic, message). Progres lewat AdBlockProgressChanged "
-      + "(done, total). Satu refresh per saat; sibuk via ErrorOccurred.")
-  public void RefreshAdBlock() {
-    Tools_AdBlock.requestRefresh(this);
-  }
-
-  @SimpleFunction(description = "True bila ada refresh yang sedang jalan.")
-  public boolean IsAdBlockRefreshing() {
-    synchronized (Tools_AdBlock.lock) {
-      return Tools_AdBlock.refreshing;
-    }
-  }
-
-  @SimpleProperty(description = "Sumber download aktif (list URL). Bawaan = "
-      + "26 URL bila belum di-custom.")
-  public List<String> AdBlockSources() {
-    return Tools_AdBlock.activeSources();
-  }
-
-  @SimpleFunction(description = "Sumber download aktif (list URL). Sama isi "
-      + "dengan properti AdBlockSources.")
-  public List<String> GetAdBlockSources() {
-    return Tools_AdBlock.activeSources();
-  }
-
-  @SimpleProperty(description = "SET hijau: ganti sumber download (list ATAU "
-      + "teks multi-separator \",\"/newline/\";\"). Kosong = kembali ke 26 "
-      + "bawaan. Lalu panggil RefreshAdBlock.")
-  public void AdBlockSources(Object sources) {
-    try {
-      ArrayList<String> list = Tools_AdBlock.toStrList(sources);
-      SharedPreferences p = Tools_AdBlock.adCtx.getSharedPreferences(
-          Tools_AdBlock.PREFS, Context.MODE_PRIVATE);
-      if (list.isEmpty()) {
-        p.edit().putString(Tools_AdBlock.K_CUSTOM, "").apply();
-      } else {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < list.size(); i = i + 1) {
-          if (i > 0) {
-            sb.append('\n');
-          }
-          sb.append(list.get(i));
-        }
-        p.edit().putString(Tools_AdBlock.K_CUSTOM, sb.toString()).apply();
+  @SimpleFunction(description = "GET: Usul id webview terkecil yang belum dipakai (Number). Hasil tidak disimpan; langsung dikeluarkan.")
+  public int CreateSuggestedUniqueIdWebview() {
+    synchronized (viewLock) {
+      int cand = 1;
+      while (heldIds.contains(Integer.valueOf(cand))) {
+        cand = cand + 1;
       }
+      return cand;
+    }
+  }
+
+  private void applyCookiesBlocked(WebView w, boolean blocked) {
+    try {
+      w.getSettings().setAcceptCookie(!blocked);
     } catch (Exception e) {
-      String m = e.getMessage();
-      Shared.err(this, "AdBlock", 0, m == null ? "sumber gagal" : m);
+      // abaikan
     }
-  }
-
-  @SimpleProperty(description = "SET: tambah 1 URL langganan filter "
-      + "(http/https) ke daftar custom (bawaan ikut tersimpan). Berlaku "
-      + "di refresh berikut. Tanpa feedback.")
-  public void AddAdBlockSource(String url) {
     try {
-      String u = url == null ? "" : url.trim();
-      if (!u.startsWith("http://") && !u.startsWith("https://")) {
-        Shared.err(this, "AdBlock", 0, "URL harus http/https");
-        return;
+      if (android.os.Build.VERSION.SDK_INT >= 21) {
+        w.getSettings().setAcceptThirdPartyCookies(w, !blocked);
       }
-      ArrayList<String> cur = new ArrayList<String>(Tools_AdBlock.activeSources());
-      if (cur.contains(u)) {
-        Shared.err(this, "AdBlock", 0, "URL sudah ada");
-        return;
-      }
-      cur.add(u);
-      StringBuilder sb = new StringBuilder();
-      for (int i = 0; i < cur.size(); i = i + 1) {
-        if (i > 0) {
-          sb.append('\n');
-        }
-        sb.append(cur.get(i));
-      }
-      SharedPreferences p = Tools_AdBlock.adCtx.getSharedPreferences(Tools_AdBlock.PREFS,
-          Context.MODE_PRIVATE);
-      p.edit().putString(Tools_AdBlock.K_CUSTOM, sb.toString()).apply();
-    } catch (Exception e) {
-      String m = e.getMessage();
-      Shared.err(this, "AdBlock", 0, m == null ? "sumber gagal" : m);
-    }
-  }
-
-  @SimpleFunction(description = "SET: buang 1 URL dari daftar custom. "
-      + "Aturan yang sudah masuk ember tetap sampai SetClearAdBlock. "
-      + "Tanpa feedback.")
-  public void RemoveAdBlockSource(String url) {
-    try {
-      String u = url == null ? "" : url.trim();
-      ArrayList<String> cur = new ArrayList<String>(Tools_AdBlock.activeSources());
-      if (!cur.remove(u)) {
-        return;
-      }
-      StringBuilder sb = new StringBuilder();
-      for (int i = 0; i < cur.size(); i = i + 1) {
-        if (i > 0) {
-          sb.append('\n');
-        }
-        sb.append(cur.get(i));
-      }
-      SharedPreferences p = Tools_AdBlock.adCtx.getSharedPreferences(Tools_AdBlock.PREFS,
-          Context.MODE_PRIVATE);
-      p.edit().putString(Tools_AdBlock.K_CUSTOM, sb.toString()).apply();
     } catch (Exception e) {
       // abaikan
     }
   }
 
-  @SimpleFunction(description = "Refresh terakhir (ms epoch). 0 = belum "
-      + "pernah. Tersimpan permanen (tahan tutup aplikasi).")
-  public long GetAdBlockLastUpdate() {
-    synchronized (Tools_AdBlock.lock) {
-      return Tools_AdBlock.lastUpdate;
+  @SimpleFunction(description = "SET: Blokir/ijinkan cookies webview ber-ID (true = blokir). Tanpa umpan balik.")
+  public void SetCookiesBlocked(int id, boolean blockCookies) {
+    synchronized (viewLock) {
+      if (blockCookies) {
+        cookiesBlockedById.put(Integer.valueOf(id), Boolean.TRUE);
+      } else {
+        cookiesBlockedById.remove(Integer.valueOf(id));
+      }
+    }
+    WebView w = viewOf(id);
+    if (w != null) {
+      applyCookiesBlocked(w, blockCookies);
     }
   }
 
-  @SimpleFunction(description = "Sisa ms menuju refresh terjadwal. -1 = "
-      + "Manual/TiapBuka (tak terjadwal); 0 = jatuh tempo / belum pernah.")
-  public long GetAdBlockNextUpdateIn() {
-    synchronized (Tools_AdBlock.lock) {
-      if (Tools_AdBlock.MODE_MANUAL.equals(Tools_AdBlock.updateMode)
-          || Tools_AdBlock.MODE_TIAPBUKA.equals(Tools_AdBlock.updateMode)) {
-        return -1;
-      }
-      if (Tools_AdBlock.lastUpdate <= 0) {
-        return 0;
-      }
-      long rem = (Tools_AdBlock.lastUpdate + Tools_AdBlock.updateIntervalMs(Tools_AdBlock.updateMode))
-          - System.currentTimeMillis();
-      return rem < 0 ? 0 : rem;
+  @SimpleFunction(description = "GET: True bila cookies webview ber-ID sedang diblokir.")
+  public boolean IsCookiesBlocked(int id) {
+    synchronized (viewLock) {
+      Boolean b = cookiesBlockedById.get(Integer.valueOf(id));
+      return b != null && b.booleanValue();
     }
   }
 
-  @SimpleFunction(description = "Ringkasan jadwal update sebagai teks "
-      + "(mode, terakhir, berikutnya). Jadwal ikut tersimpan walau aplikasi "
-      + "ditutup.")
-  public String GetAdBlockUpdateInfo() {
+  @SimpleFunction(description = "GET: Berapa banyak request berhasil diblokir AdBlock per tipe sejak mesin nyala (All/Host/Rule/Cosmetic).")
+  public long GetResultCountAdblock(
+      @Options(com.fv7.tools.helpers.AdBlockResultType.class) String type) {
+    String t = type == null ? "All" : type.trim();
     synchronized (Tools_AdBlock.lock) {
-      StringBuilder sb = new StringBuilder();
-      sb.append("mode=").append(Tools_AdBlock.updateMode).append("; ");
-      if (Tools_AdBlock.lastUpdate <= 0) {
-        sb.append("terakhir=belum pernah; ");
-      } else {
-        sb.append("terakhir=").append(Tools_AdBlock.ageText(
-            System.currentTimeMillis() - Tools_AdBlock.lastUpdate)).append(" lalu; ");
+      if ("Host".equals(t)) {
+        return Tools_AdBlock.blockedHostCount;
       }
-      if (Tools_AdBlock.MODE_MANUAL.equals(Tools_AdBlock.updateMode)) {
-        sb.append("berikutnya=-");
-      } else if (Tools_AdBlock.MODE_TIAPBUKA.equals(Tools_AdBlock.updateMode)) {
-        sb.append("berikutnya=tiap buka");
-      } else {
-        long rem = (Tools_AdBlock.lastUpdate + Tools_AdBlock.updateIntervalMs(Tools_AdBlock.updateMode))
-            - System.currentTimeMillis();
-        if (rem <= 0) {
-          sb.append("berikutnya=jatuh tempo");
-        } else {
-          sb.append("berikutnya=").append(Tools_AdBlock.ageText(rem)).append(" lagi");
-        }
+      if ("Rule".equals(t)) {
+        return Tools_AdBlock.blockedRuleCount;
       }
-      return sb.toString();
+      if ("Cosmetic".equals(t)) {
+        return Tools_AdBlock.blockedCosmeticCount;
+      }
+      if ("All".equals(t)) {
+        return Tools_AdBlock.blockedCount;
+      }
+    }
+    Shared.err(this, "WebView", 0, "Type harus All/Host/Rule/Cosmetic");
+    return 0;
+  }
+
+  @SimpleProperty(description = "GET: Kunci orientasi global Tools_Webview saat ini: auto, portrait, atau landscape.",
+      category = PropertyCategory.BEHAVIOR)
+  public String Orientation() {
+    return webviewOrientation;
+  }
+
+  @SimpleProperty(description = "SET: Kunci orientasi webview secara global (bukan per ID). Isi dengan helper OrientationAuto/OrientationPortrait/OrientationLandscape atau teks yang sama; nilai lain = ErrorOccurred.",
+      category = PropertyCategory.BEHAVIOR)
+  public void Orientation(String orientation) {
+    String o = orientation == null ? ""
+        : orientation.trim().toLowerCase(java.util.Locale.US);
+    if (!"auto".equals(o) && !"portrait".equals(o) && !"landscape".equals(o)) {
+      Shared.err(this, "OpWebView", 0,
+          "Orientation harus auto/portrait/landscape");
+      return;
+    }
+    webviewOrientation = o;
+    try {
+      activity.setRequestedOrientation(orientationLockValue());
+    } catch (Exception e) {
+      // abaikan
     }
   }
+
+  @SimpleProperty(description = "Nilai soket Orientation: auto (lepas kunci, mengikuti sistem/sensor).",
+      category = PropertyCategory.BEHAVIOR)
+  public String OrientationAuto() {
+    return "auto";
+  }
+
+  @SimpleProperty(description = "Nilai soket Orientation: portrait (paksa potret).",
+      category = PropertyCategory.BEHAVIOR)
+  public String OrientationPortrait() {
+    return "portrait";
+  }
+
+  @SimpleProperty(description = "Nilai soket Orientation: landscape (paksa miring).",
+      category = PropertyCategory.BEHAVIOR)
+  public String OrientationLandscape() {
+    return "landscape";
+  }
+
+
+  // ================= AdBlock (mesin gabung: 1x set, semua id otomatis) =================
+
+
+
+
+  public boolean AdBlock() {
+    return Tools_AdBlock.enabled;
+  }
+
+
+
+
+
+
+
+
+
+
+
 
   @SimpleFunction(description = "SET: hapus SEMUA hasil (hosts/rules/whitelist/"
       + "cosmetic + cache file). Koleksi manual tetap. Tanpa feedback.")
@@ -2636,53 +2523,6 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     Tools_AdBlock.persistStoresIfReady();
   }
 
-  @SimpleProperty(description = "SET: tambah host manual (list ATAU teks "
-      + "multi-separator). Blok yang normalisasi. Tanpa feedback.")
-  public void AddAdBlockHosts(Object hostsIn) {
-    ArrayList<String> list = Tools_AdBlock.toStrList(hostsIn);
-    synchronized (Tools_AdBlock.lock) {
-      for (int i = 0; i < list.size(); i = i + 1) {
-        String d = Tools_AdBlock.lowerHost(list.get(i));
-        if (Tools_AdBlock.looksDomain(d) && !Tools_AdBlock.hosts.contains(d)) {
-          Tools_AdBlock.hosts.add(d);
-        }
-      }
-    }
-    Tools_AdBlock.persistCache();
-  }
-
-  @SimpleFunction(description = "Semua host (URUT MASUK, duplikat dibuang). "
-      + "Kosong = belum refresh.")
-  public List<String> GetAdBlockHosts() {
-    synchronized (Tools_AdBlock.lock) {
-      ArrayList<String> out = new ArrayList<String>();
-      for (String h : Tools_AdBlock.hosts) {
-        if (!h.startsWith("@@:")) {
-          out.add(h);
-        }
-      }
-      return out;
-    }
-  }
-
-  @SimpleFunction(description = "Host sebagai 1 teks newline (langsung colok "
-      + "Sunny.AdHosts + format umum download internet).")
-  public String GetAdBlockHostsText() {
-    synchronized (Tools_AdBlock.lock) {
-      StringBuilder sb = new StringBuilder();
-      for (String h : Tools_AdBlock.hosts) {
-        if (h.startsWith("@@:")) {
-          continue;
-        }
-        if (sb.length() > 0) {
-          sb.append('\n');
-        }
-        sb.append(h);
-      }
-      return sb.toString();
-    }
-  }
-
   @SimpleFunction(description = "Jumlah host (tanpa marker internal).")
   public int GetAdBlockHostCount() {
     synchronized (Tools_AdBlock.lock) {
@@ -2696,51 +2536,9 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "Host pada nomor urut index (1 = pertama masuk). "
-      + "Kosong bila di luar.")
-  public String GetAdBlockHostAt(int index) {
-    synchronized (Tools_AdBlock.lock) {
-      int i = 1;
-      for (String h : Tools_AdBlock.hosts) {
-        if (h.startsWith("@@:")) {
-          continue;
-        }
-        if (i == index) {
-          return h;
-        }
-        i = i + 1;
-      }
-    }
-    return "";
-  }
 
-  @SimpleFunction(description = "True bila host ini diblokir (cocok persis "
-      + "atau subdomain).")
-  public boolean IsAdBlockHost(String host) {
-    return Tools_AdBlock.hostBlocked(Tools_AdBlock.lowerHost(host == null ? "" : host));
-  }
 
-  @SimpleFunction(description = "Semua network rule mentah (URUT MASUK).")
-  public List<String> GetAdBlockRules() {
-    synchronized (Tools_AdBlock.lock) {
-      return new ArrayList<String>(Tools_AdBlock.netRules);
-    }
-  }
 
-  @SimpleFunction(description = "Rules sebagai 1 teks newline (langsung colok "
-      + "Sunny.AddFilterRules).")
-  public String GetAdBlockRulesText() {
-    synchronized (Tools_AdBlock.lock) {
-      StringBuilder sb = new StringBuilder();
-      for (int i = 0; i < Tools_AdBlock.netRules.size(); i = i + 1) {
-        if (i > 0) {
-          sb.append('\n');
-        }
-        sb.append(Tools_AdBlock.netRules.get(i));
-      }
-      return sb.toString();
-    }
-  }
 
   @SimpleFunction(description = "Jumlah network rule.")
   public int GetAdBlockRuleCount() {
@@ -2749,23 +2547,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "Rule pada nomor urut index (1 = pertama). "
-      + "Kosong bila di luar.")
-  public String GetAdBlockRuleAt(int index) {
-    synchronized (Tools_AdBlock.lock) {
-      if (index >= 1 && index <= Tools_AdBlock.netRules.size()) {
-        return Tools_AdBlock.netRules.get(index - 1);
-      }
-    }
-    return "";
-  }
 
-  @SimpleFunction(description = "Total request yang DIBLOKIR sejak nyala.")
-  public long GetBlockedRequestsCount() {
-    synchronized (Tools_AdBlock.lock) {
-      return Tools_AdBlock.blockedCount;
-    }
-  }
 
   @SimpleFunction(description = "Total request yang DIIZINKAN sejak nyala.")
   public long GetAllowedRequestsCount() {
@@ -2797,32 +2579,8 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "True bila URL ini DIBLOKIR mesin gabungan "
-      + "(whitelist dicek dulu). Ini yang dipakai webview tiap request.")
-  public boolean IsAdBlocked(String url) {
-    return Tools_AdBlock.shouldBlock(url == null ? "" : url);
-  }
 
-  @SimpleFunction(description = "Semua whitelist/exception mentah (@@...).")
-  public List<String> GetAdBlockWhitelist() {
-    synchronized (Tools_AdBlock.lock) {
-      return new ArrayList<String>(Tools_AdBlock.whitelist);
-    }
-  }
 
-  @SimpleFunction(description = "Whitelist sebagai 1 teks newline.")
-  public String GetAdBlockWhitelistText() {
-    synchronized (Tools_AdBlock.lock) {
-      StringBuilder sb = new StringBuilder();
-      for (int i = 0; i < Tools_AdBlock.whitelist.size(); i = i + 1) {
-        if (i > 0) {
-          sb.append('\n');
-        }
-        sb.append(Tools_AdBlock.whitelist.get(i));
-      }
-      return sb.toString();
-    }
-  }
 
   @SimpleFunction(description = "Jumlah whitelist.")
   public int GetAdBlockWhitelistCount() {
@@ -2837,334 +2595,66 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     return Tools_AdBlock.hostWhitelisted(h);
   }
 
-  @SimpleFunction(description = "CALL: pasang langganan Host (daftar domain " +
-      "format hosts: PeterLowe, PeterLoweNoHtml, OneHostsLite). Pilih SATU " +
-      "ATAU Semua (= ketiga sumber host ini). Interval opsional, " +
-      "kosong = Auto. Sekali set = semua webview otomatis terlindungi. " +
-      "Event GotAdBlockHost opsional (tak wajib dipasang).")
-  public void SetAdBlockHost(@Options(AdBlockProviderHost.class) String provider,
-      @Options(AdBlockInterval.class) String interval) {
-    Tools_AdBlock.requestTypeSet(this, "host", provider, interval);
-  }
-
-  @SimpleFunction(description = "CALL: pasang langganan Rules jaringan " +
-      "(EasyList, UBOFilters, AdGuardBase, EasyPrivacy, OISDBig, " +
-      "URLhausMalware, UBOBadware, UBOPrivacy, UBOResourceAbuse, " +
-      "AntiAdblockKiller, ABPWarningRemoval, AdGuardMobile, ABPindo, " +
-      "FanboyIndian, AdGuardTurkish, AdGuardRussian, EasyGermany). " +
-      "Pilih SATU ATAU Semua (= semua rules ini). Interval opsional, " +
-      "kosong = Auto. Event GotAdBlockRules opsional.")
-  public void SetAdBlockRules(@Options(AdBlockProviderRule.class) String provider,
-      @Options(AdBlockInterval.class) String interval) {
-    Tools_AdBlock.requestTypeSet(this, "rule", provider, interval);
-  }
-
-  @SimpleFunction(description = "CALL: pasang langganan Whitelist " +
-      "pengecualian @@ (UBOUnbreak, IDMFilters). Pilih SATU ATAU Semua " +
-      "(= kedua sumber white ini). Interval opsional, kosong = Auto. " +
-      "Event GotAdBlockWhite opsional.")
-  public void SetAdBlockWhite(@Options(AdBlockProviderWhite.class) String provider,
-      @Options(AdBlockInterval.class) String interval) {
-    Tools_AdBlock.requestTypeSet(this, "white", provider, interval);
-  }
-
-  @SimpleFunction(description = "CALL: pasang langganan Cosmetic ## " +
-      "(AdGuardAnnoyances, FanboyAnnoyance, FanboyCookie, FuckFuckAdblock). " +
-      "Pilih SATU ATAU Semua (= keempat sumber cosmetic ini). Interval " +
-      "opsional, kosong = Auto. Event GotAdBlockCosmetic opsional.")
-  public void SetAdBlockCosmetic(@Options(AdBlockProviderCosmetic.class) String provider,
-      @Options(AdBlockInterval.class) String interval) {
-    Tools_AdBlock.requestTypeSet(this, "cosmetic", provider, interval);
-  }
-
-  @SimpleFunction(description = "True bila data tipe ada (All = keempatnya ada).")
-  public boolean IsAdBlockAvailable(@Options(AdBlockType.class) String type) {
-    try {
-      String tp = Tools_AdBlock.normType(type);
-      if ("all".equals(tp)) {
-        synchronized (Tools_AdBlock.lock) {
-          return !Tools_AdBlock.hostLines.isEmpty() && !Tools_AdBlock.ruleLines.isEmpty()
-              && !Tools_AdBlock.whiteLines.isEmpty() && !Tools_AdBlock.cosmeticLines.isEmpty();
-        }
-      }
-      ArrayList<String> s = Tools_AdBlock.storeFor(tp);
-      if (s == null) {
-        return false;
-      }
-      synchronized (Tools_AdBlock.lock) {
-        return !s.isEmpty();
-      }
-    } catch (Exception e) {
-      return false;
+  @SimpleFunction(description = "CALL: Daftarkan satu aturan manual "
+      + "langsung ke ember sesuai Type (Host/Rule/Cosmetic/"
+      + "Whitelist/Auto). Auto = ember dideteksi dari bentuk isi. "
+      + "Isi Add satu baris; Type tak dikenal lewat ErrorOccurred, "
+      + "baris kosong/tak sah diam. Tahan restart & refresh. Tanpa "
+      + "feedback bila berhasil.")
+  public void AddManualAdBlock(String type, String add) {
+    String tp = Tools_AdBlock.normType(type == null ? "" : type);
+    String rt = type == null ? ""
+        : type.trim().toLowerCase(java.util.Locale.US);
+    if ("auto".equals(rt) || "otomatis".equals(rt)) {
+      tp = "auto";
     }
-  }
-
-  @SimpleFunction(description = "True bila tipe sudah ter-update (ada + " +
-      "masih segar ikut intervalnya). All = keempatnya segar.")
-  public boolean IsAdBlockUpdated(@Options(AdBlockType.class) String type) {
-    try {
-      String tp = Tools_AdBlock.normType(type);
-      if ("all".equals(tp)) {
-        return Tools_AdBlock.typeFresh("host") && Tools_AdBlock.typeFresh("rule")
-            && Tools_AdBlock.typeFresh("white") && Tools_AdBlock.typeFresh("cosmetic");
-      }
-      if ("".equals(tp)) {
-        return false;
-      }
-      return Tools_AdBlock.typeFresh(tp);
-    } catch (Exception e) {
-      return false;
+    if (tp.length() == 0 || "all".equals(tp)) {
+      Shared.err(this, "OpWebView", 0,
+          "Type harus Host/Rule/Cosmetic/Whitelist/Auto");
+      return;
     }
-  }
-
-  @SimpleFunction(description = "True bila tipe sedang download update. " +
-      "All = salah satu sedang jalan.")
-  public boolean IsAdBlockUpdating(@Options(AdBlockType.class) String type) {
     try {
-      String tp = Tools_AdBlock.normType(type);
-      synchronized (Tools_AdBlock.lock) {
-        if ("all".equals(tp)) {
-          return Tools_AdBlock.refreshingHost || Tools_AdBlock.refreshingRule || Tools_AdBlock.refreshingWhite
-              || Tools_AdBlock.refreshingCosmetic;
-        }
-        if ("host".equals(tp)) {
-          return Tools_AdBlock.refreshingHost;
-        }
-        if ("rule".equals(tp)) {
-          return Tools_AdBlock.refreshingRule;
-        }
-        if ("white".equals(tp)) {
-          return Tools_AdBlock.refreshingWhite;
-        }
-        if ("cosmetic".equals(tp)) {
-          return Tools_AdBlock.refreshingCosmetic;
-        }
-        return false;
-      }
-    } catch (Exception e) {
-      return false;
-    }
-  }
-
-  @SimpleFunction(description = "Isi data tipe sebagai teks (separator " +
-      "antar baris; kosong = newline; ketik \n = newline). All = gabungan " +
-      "keempatnya.")
-  public String GetAdBlockType(@Options(AdBlockType.class) String type,
-      String separator) {
-    try {
-      String tp = Tools_AdBlock.normType(type);
-      String sep = separator == null ? "" : separator;
-      if (sep.length() == 0) {
-        sep = "\n";
-      }
-      sep = sep.replace("\\n", "\n");
-      if ("all".equals(tp)) {
-        return Tools_AdBlock.storeText("host") + sep + Tools_AdBlock.storeText("rule") + sep
-            + Tools_AdBlock.storeText("white") + sep + Tools_AdBlock.storeText("cosmetic");
-      }
-      if ("".equals(tp)) {
-        return "";
-      }
-      return Tools_AdBlock.storeText(tp);
-    } catch (Exception e) {
-      return "";
-    }
-  }
-
-  @SimpleFunction(description = "SET: tambah teks kustom ke tipe (All = " +
-      "ikut isi barisnya). Masuk koleksi, langsung aktif, tahan hapus data. " +
-      "Tanpa feedback.")
-  public void AddAdBlockString(@Options(AdBlockType.class) String type,
-      String text) {
-    try {
-      String tp = Tools_AdBlock.normType(type);
-      if ("".equals(tp) || text == null) {
-        return;
-      }
-      String[] lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n");
-      ArrayList<String> add = new ArrayList<String>();
-      synchronized (Tools_AdBlock.lock) {
-        for (int i = 0; i < lines.length; i = i + 1) {
-          String s = lines[i].trim();
-          if (!Tools_AdBlock.usableManualLine(s) || Tools_AdBlock.manual.contains(s)) {
-            continue;
-          }
-          Tools_AdBlock.manual.add(s);
-          if ("all".equals(tp)) {
-            Tools_AdBlock.routeToStore(s);
-          } else {
-            ArrayList<String> st = Tools_AdBlock.storeFor(tp);
-            if (st != null && !st.contains(s)) {
-              st.add(s);
-            }
-          }
-          add.add(s);
-        }
-      }
-      for (int i = 0; i < add.size(); i = i + 1) {
-        Tools_AdBlock.classifyLine(add.get(i));
-      }
-      if (!add.isEmpty()) {
-        Tools_AdBlock.persistIfReady();
-        Tools_AdBlock.persistStoresIfReady();
-        Tools_AdBlock.saveManualIfReady();
-      }
+      Tools_AdBlock.addTypedManualLine(tp, add == null ? "" : add);
     } catch (Exception e) {
       // abaikan
     }
   }
 
-  @SimpleFunction(description = "CALL: ganti interval tipe saat mesin " +
-      "sudah jalan. Sukses = tipe itu langsung di-refresh (tanpa duplikat); " +
-      "hasil via event AdBlockIntervalChanged. All = keempatnya.")
-  public void SetAdBlockInterval(@Options(AdBlockType.class) String type,
-      @Options(AdBlockInterval.class) String interval) {
-    try {
-      Tools_AdBlock.requestIntervalChange(this, type, interval);
-    } catch (Exception e) {
-      // abaikan
-    }
+  @SimpleProperty(description = "Nilai soket Type AddManualAdBlock: Host "
+      + "(domain/hosts).",
+      category = PropertyCategory.BEHAVIOR)
+  public String TypeHost() {
+    return "Host";
   }
 
-  @SimpleProperty(description = "SET: simpan 1 aturan manual (host / rule "
-      + "ABP / @@whitelist / ##cosmetic) ke koleksi + langsung aktif. Tahan "
-      + "refresh & hapus data. Tanpa feedback.")
-  public void AddManualRule(String rule) {
-    try {
-      ArrayList<String> one = new ArrayList<String>();
-      one.add(rule == null ? "" : rule);
-      Tools_AdBlock.addManualLines(one);
-    } catch (Exception e) {
-      // abaikan
-    }
+  @SimpleProperty(description = "Nilai soket Type AddManualAdBlock: Rule "
+      + "(aturan jaringan ABP).",
+      category = PropertyCategory.BEHAVIOR)
+  public String TypeRule() {
+    return "Rule";
   }
 
-  @SimpleProperty(description = "SET: simpan banyak aturan manual (list ATAU "
-      + "teks multi-separator) ke koleksi + langsung aktif. Tahan refresh & "
-      + "hapus data. Tanpa feedback.")
-  public void AddManualRules(Object rulesIn) {
-    try {
-      Tools_AdBlock.addManualLines(Tools_AdBlock.toStrList(rulesIn));
-    } catch (Exception e) {
-      // abaikan
-    }
+  @SimpleProperty(description = "Nilai soket Type AddManualAdBlock: "
+      + "Cosmetic (selector ##).",
+      category = PropertyCategory.BEHAVIOR)
+  public String TypeCosmetic() {
+    return "Cosmetic";
   }
 
-  @SimpleFunction(description = "SET: buang 1 aturan dari koleksi manual (+ "
-      + "efeknya di ember bila tak dipakai langganan lain). Tanpa feedback.")
-  public void RemoveManualRule(String rule) {
-    try {
-      Tools_AdBlock.removeManualLine(rule == null ? "" : rule);
-    } catch (Exception e) {
-      // abaikan
-    }
+  @SimpleProperty(description = "Nilai soket Type AddManualAdBlock: "
+      + "Whitelist (exception @@).",
+      category = PropertyCategory.BEHAVIOR)
+  public String TypeWhitelist() {
+    return "Whitelist";
   }
 
-  @SimpleFunction(description = "Koleksi manual mentah (URUT MASUK).")
-  public List<String> GetManualRules() {
-    synchronized (Tools_AdBlock.lock) {
-      return new ArrayList<String>(Tools_AdBlock.manual);
-    }
+  @SimpleProperty(description = "Nilai soket Type AddManualAdBlock: "
+      + "Auto (ember dideteksi dari bentuk isi).",
+      category = PropertyCategory.BEHAVIOR)
+  public String TypeAuto() {
+    return "Auto";
   }
 
-  @SimpleFunction(description = "Koleksi manual sebagai 1 teks newline.")
-  public String GetManualRulesText() {
-    synchronized (Tools_AdBlock.lock) {
-      StringBuilder sb = new StringBuilder();
-      for (int i = 0; i < Tools_AdBlock.manual.size(); i = i + 1) {
-        if (i > 0) {
-          sb.append('\n');
-        }
-        sb.append(Tools_AdBlock.manual.get(i));
-      }
-      return sb.toString();
-    }
-  }
-
-  @SimpleFunction(description = "Jumlah koleksi manual.")
-  public int GetManualRuleCount() {
-    synchronized (Tools_AdBlock.lock) {
-      return Tools_AdBlock.manual.size();
-    }
-  }
-
-  @SimpleFunction(description = "SET: buang SEMUA koleksi manual (+ efeknya "
-      + "di ember). Langganan + cache tetap. Tanpa feedback.")
-  public void SetClearManualRules() {
-    try {
-      Tools_AdBlock.clearManualAll();
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
-
-  @SimpleFunction(description = "Semua cosmetic selector mentah (domain##sel). "
-      + "Dipakai webview injeksi JS saat PageLoaded.")
-  public List<String> GetAdBlockCosmetics() {
-    synchronized (Tools_AdBlock.lock) {
-      return new ArrayList<String>(Tools_AdBlock.cosmetics);
-    }
-  }
-
-  @SimpleFunction(description = "Cosmetic sebagai 1 teks newline.")
-  public String GetAdBlockCosmeticsText() {
-    synchronized (Tools_AdBlock.lock) {
-      StringBuilder sb = new StringBuilder();
-      for (int i = 0; i < Tools_AdBlock.cosmetics.size(); i = i + 1) {
-        if (i > 0) {
-          sb.append('\n');
-        }
-        sb.append(Tools_AdBlock.cosmetics.get(i));
-      }
-      return sb.toString();
-    }
-  }
-
-  @SimpleFunction(description = "Jumlah cosmetic selector.")
-  public int GetAdBlockCosmeticCount() {
-    synchronized (Tools_AdBlock.lock) {
-      return Tools_AdBlock.cosmetics.size();
-    }
-  }
-
-  @SimpleFunction(description = "True bila scriptlet ini sedang nyala "
-      + "(popup/antiadblock/overlay/redirect).")
-  public boolean IsScriptletEnabled(@Options(ScriptletName.class) String name) {
-    return Tools_AdBlock.isScriptletOn(name);
-  }
-
-  @SimpleFunction(description = "Daftar nama scriptlet yang tersedia "
-      + "(popup, antiadblock, overlay, redirect). URUT TETAP.")
-  public List<String> GetScriptletNames() {
-    ArrayList<String> out = new ArrayList<String>();
-    for (int i = 0; i < Tools_AdBlock.SCRIPTLET_NAMES.length; i = i + 1) {
-      out.add(Tools_AdBlock.SCRIPTLET_NAMES[i]);
-    }
-    return out;
-  }
-
-  @SimpleFunction(description = "SET: nyala/mati satu scriptlet global (nama: "
-      + "popup, antiadblock, overlay, redirect, privacy. bebas kapital). "
-      + "popup = cegat window.open tanpa gestur; antiadblock = jinakkan "
-      + "detektor generik; overlay = sapu div fixed raksasa; redirect = "
-      + "cabut meta-refresh; privacy = acak sidik kanvas + samarkan "
-      + "navigator (ala Brave Shields). Disuntik tiap halaman mulai dimuat. "
-      + "Nama tidak dikenal via ErrorOccurred.")
-  public void SetScriptletEnabled(@Options(ScriptletName.class) String name, boolean on) {
-    if (!Tools_AdBlock.setScriptlet(name, on)) {
-      Shared.err(this, "AdBlock", 0,
-          "scriptlet tidak dikenal: " + (name == null ? "" : name));
-    }
-  }
-
-  @SimpleProperty(description = "Nama operasi AdBlock (untuk if di "
-      + "ErrorOccurred).", category = PropertyCategory.BEHAVIOR)
-  public String OpAdBlock() {
-    return "AdBlock";
-  }
-
-  @SimpleProperty(description = "Id current (dipakai semua blok tanpa id). "
-      + "-1 bila kosong.", category = PropertyCategory.BEHAVIOR)
   public int WebView() {
     return curId();
   }
@@ -3172,13 +2662,15 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   @SimpleFunction(description = "SET hijau: jadikan webview ber-id sebagai "
       + "current (dipakai semua blok tanpa id). Id tidak ada via "
       + "ErrorOccurred.")
-  public void WebView(final int id) {
+  public void UseWebView(final int id) {
     final WebView w = viewOf(id);
     if (w == null) {
       Shared.err(this, "WebView", id, "id tidak ada");
       return;
     }
-    Ids.setCurrent(Ids.WEBVIEW, id);
+    synchronized (viewLock) {
+      lastTouchedId = id;
+    }
     try {
       form.runOnUiThread(new Runnable() {
         public void run() {
@@ -3194,11 +2686,6 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "Kembalikan objek webview ber-id (untuk "
-      + "blok lanjut). Null bila tidak ada.")
-  public Object GetWebView(int id) {
-    return viewOf(id);
-  }
 
   @SimpleFunction(description = "CALL: muat APA PUN ke webview ber-id: URL "
       + "http(s), www..., //asset, path file, string HTML (<...), atau "
@@ -3367,16 +2854,19 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "Hapus webview ber-id (lepas view + lepas id "
       + "dari pool, bisa dipakai lagi). Sukses menembak WebViewRemoved; "
-      + "tidak ada = diam.")
+      + "tidak ada = ErrorOccurred.")
   public void RemoveWebViewId(int id) {
     boolean existed;
     synchronized (viewLock) {
-      existed = holders.containsKey(Integer.valueOf(id));
+      existed = holders.containsKey(Integer.valueOf(id))
+          || heldIds.contains(Integer.valueOf(id));
+    }
+    if (!existed) {
+      Shared.err(this, "WebView", id, "id tidak ada");
+      return;
     }
     clearStatic(id);
-    if (existed) {
-      WebViewRemoved(id);
-    }
+    WebViewRemoved(id);
   }
 
 
@@ -3785,31 +3275,6 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleFunction(description = "Jawab HTTP-auth CURRENT. Kosong semua = "
-      + "batal.")
-  public void ProceedHttpAuthRequest(String username, String password) {
-    ProceedHttpAuth(curId(), username, password);
-  }
-
-  @SimpleFunction(description = "Jawab SSL error CURRENT.")
-  public void ProceedSslErrorRequest(boolean proceed) {
-    Holder h = curHolder();
-    if (h == null || h.sslHandler == null) {
-      return;
-    }
-    try {
-      if (proceed) {
-        h.sslHandler.proceed();
-      } else {
-        h.sslHandler.cancel();
-      }
-    } catch (Exception e) {
-      // abaikan
-    } finally {
-      h.sslHandler = null;
-    }
-  }
-
   // ================= blok Sunny: cookie + arsip + shortcut + post =================
 
   @SimpleFunction(description = "Cookie untuk URL ini (kosong bila tidak "
@@ -4175,7 +3640,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   @SimpleFunction(description = "CALL: sambungkan popup yang tertunda ke "
       + "webview ber-id (dipanggil dari OnNewWindowRequest). Gagal via "
       + "ErrorOccurred.")
-  public void LoadInNewWindow(int id) {
+  public void LoadWebViewId(int id) {
     WebView w = viewOf(id);
     Holder h = holderOf(id);
     if (w == null || h == null) {
@@ -4515,7 +3980,7 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       try {
         form.runOnUiThread(new Runnable() {
           public void run() {
-            OnFilterListError("gagal baca", s);
+            FilterListError("gagal baca", s);
           }
         });
       } catch (Exception e) {
@@ -4528,8 +3993,8 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     try {
       form.runOnUiThread(new Runnable() {
         public void run() {
-          OnFilterListProgress(t.length(), s);
-          OnFilterListLoaded(added, s);
+          FilterListProgress(t.length(), s);
+          FilterListLoaded(added, s);
         }
       });
     } catch (Exception e) {
@@ -4604,16 +4069,6 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   // ================= properti Sunny (current-based) =================
 
-  @SimpleProperty(description = "SET: teks host iklan yang diblokir "
-      + "(diteruskan ke mesin AdBlock global). Tulis saja.",
-      category = PropertyCategory.BEHAVIOR)
-  public void AdHosts(String hosts) {
-    try {
-      Tools_AdBlock.addFilterText(hosts == null ? "" : hosts);
-    } catch (Exception e) {
-      // abaikan
-    }
-  }
 
   @SimpleProperty(description = "True bila CURRENT memuat gambar.",
       category = PropertyCategory.BEHAVIOR)
@@ -5509,9 +4964,10 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   // ================= events =================
 
-  @SimpleEvent(description = "Webview jadi: id + sumber. Number.")
-  public void WebViewShown(int id, String source) {
-    Shared.fire(this, "WebViewShown", Integer.valueOf(id), source);
+  @SimpleEvent(description = "Webview berhasil dibuat: success + UniqueId + message.")
+  public void WebViewCreated(boolean success, int id, String message) {
+    Shared.fire(this, "WebViewCreated",
+        Boolean.valueOf(success), Integer.valueOf(id), message);
   }
 
   @SimpleEvent(description = "Webview dilepas: id yang hilang. Number.")
@@ -5577,47 +5033,47 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleEvent(description = "Halaman minta alert JS: id + url + pesan. Tutup "
       + "via DismissJsAlert.")
-  public void OnJsAlert(int id, String url, String message) {
-    Shared.fire(this, "OnJsAlert", Integer.valueOf(id), url, message);
+  public void JsAlert(int id, String url, String message) {
+    Shared.fire(this, "JsAlert", Integer.valueOf(id), url, message);
   }
 
   @SimpleEvent(description = "Halaman minta confirm JS: id + url + pesan. "
       + "Jawab via ConfirmJsDialog.")
-  public void OnJsConfirm(int id, String url, String message) {
-    Shared.fire(this, "OnJsConfirm", Integer.valueOf(id), url, message);
+  public void JsConfirm(int id, String url, String message) {
+    Shared.fire(this, "JsConfirm", Integer.valueOf(id), url, message);
   }
 
   @SimpleEvent(description = "Halaman minta prompt JS: id + url + pesan + "
       + "default. Jawab via ContinueJsPrompt.")
-  public void OnJsPrompt(int id, String url, String message,
+  public void JsPrompt(int id, String url, String message,
       String defaultValue) {
-    Shared.fire(this, "OnJsPrompt", Integer.valueOf(id), url, message,
+    Shared.fire(this, "JsPrompt", Integer.valueOf(id), url, message,
         defaultValue);
   }
 
   @SimpleEvent(description = "Situs minta izin web (kamera/mic): id + list "
       + "izin. Jawab via GrantWebPermission.")
-  public void OnWebPermissionRequest(int id, List<String> permissions) {
+  public void WebPermissionRequest(int id, List<String> permissions) {
     YailList y = YailList.makeList(permissions);
-    Shared.fire(this, "OnWebPermissionRequest", Integer.valueOf(id), y);
+    Shared.fire(this, "WebPermissionRequest", Integer.valueOf(id), y);
   }
 
   @SimpleEvent(description = "Situs minta lokasi: id + origin. Jawab via "
       + "AllowGeolocation.")
-  public void OnGeolocationRequested(int id, String origin) {
-    Shared.fire(this, "OnGeolocationRequested", Integer.valueOf(id), origin);
+  public void GeolocationRequested(int id, String origin) {
+    Shared.fire(this, "GeolocationRequested", Integer.valueOf(id), origin);
   }
 
   @SimpleEvent(description = "SSL error: id + kode. Jawab via ProceedSslError.")
-  public void OnSslError(int id, int code) {
-    Shared.fire(this, "OnSslError", Integer.valueOf(id),
+  public void SslError(int id, int code) {
+    Shared.fire(this, "SslError", Integer.valueOf(id),
         Integer.valueOf(code));
   }
 
   @SimpleEvent(description = "HTTP-auth diminta: id + host + realm. Jawab via "
       + "ProceedHttpAuth.")
-  public void OnHttpAuthRequest(int id, String host, String realm) {
-    Shared.fire(this, "OnHttpAuthRequest", Integer.valueOf(id), host, realm);
+  public void HttpAuthRequest(int id, String host, String realm) {
+    Shared.fire(this, "HttpAuthRequest", Integer.valueOf(id), host, realm);
   }
 
   // ================= event Sunny tambahan + alias =================
@@ -5675,54 +5131,54 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleEvent(description = "Halaman minta tutup window: id.")
-  public void OnCloseWindowRequest(int id) {
-    Shared.fire(this, "OnCloseWindowRequest", Integer.valueOf(id));
+  public void CloseWindowRequested(int id) {
+    Shared.fire(this, "CloseWindowRequested", Integer.valueOf(id));
   }
 
   @SimpleEvent(description = "Loader daftar filter gagal: pesan + sumber.")
-  public void OnFilterListError(String error, String source) {
-    Shared.fire(this, "OnFilterListError", error, source);
+  public void FilterListError(String error, String source) {
+    Shared.fire(this, "FilterListError", error, source);
   }
 
   @SimpleEvent(description = "Loader daftar filter selesai: aturan BARU + "
       + "sumber.")
-  public void OnFilterListLoaded(int rulesCount, String source) {
-    Shared.fire(this, "OnFilterListLoaded", Integer.valueOf(rulesCount),
+  public void FilterListLoaded(int rulesCount, String source) {
+    Shared.fire(this, "FilterListLoaded", Integer.valueOf(rulesCount),
         source);
   }
 
   @SimpleEvent(description = "Progres loader daftar filter: ukuran byte + "
       + "sumber.")
-  public void OnFilterListProgress(int loaded, String source) {
-    Shared.fire(this, "OnFilterListProgress", Integer.valueOf(loaded),
+  public void FilterListProgress(int loaded, String source) {
+    Shared.fire(this, "FilterListProgress", Integer.valueOf(loaded),
         source);
   }
 
   @SimpleEvent(description = "Form minta kirim ulang: id. Jawab via "
       + "ResubmitForm.")
-  public void OnFormResubmission(int id) {
-    Shared.fire(this, "OnFormResubmission", Integer.valueOf(id));
+  public void FormResubmission(int id) {
+    Shared.fire(this, "FormResubmission", Integer.valueOf(id));
   }
 
   @SimpleEvent(description = "Halaman keluar fullscreen.")
-  public void OnHideCustomView() {
-    Shared.fire(this, "OnHideCustomView");
+  public void CustomViewHidden() {
+    Shared.fire(this, "CustomViewHidden");
   }
 
   @SimpleEvent(description = "Halaman minta window baru: id + url peminta + "
       + "dialog + popup. Sambung via LoadInNewWindow(id).")
-  public void OnNewWindowRequest(int id, String url, boolean isDialog,
+  public void NewWindowRequested(int id, String url, boolean isDialog,
       boolean isPopup) {
-    Shared.fire(this, "OnNewWindowRequest", Integer.valueOf(id), url,
+    Shared.fire(this, "NewWindowRequested", Integer.valueOf(id), url,
         Boolean.valueOf(isDialog), Boolean.valueOf(isPopup));
   }
 
   @SimpleEvent(description = "Webview digulir: id + x/y + x/y lama (dp) + "
       + "bisa-kiri/kanan.")
-  public void OnScrollChanged(int id, int scrollX, int scrollY,
+  public void ScrollChanged(int id, int scrollX, int scrollY,
       int oldScrollX, int oldScrollY, boolean canGoLeft,
       boolean canGoRight) {
-    Shared.fire(this, "OnScrollChanged", Integer.valueOf(id),
+    Shared.fire(this, "ScrollChanged", Integer.valueOf(id),
         Integer.valueOf(scrollX), Integer.valueOf(scrollY),
         Integer.valueOf(oldScrollX), Integer.valueOf(oldScrollY),
         Boolean.valueOf(canGoLeft), Boolean.valueOf(canGoRight));
@@ -5730,8 +5186,8 @@ public class Tools_Webview extends AndroidNonvisibleComponent
 
   @SimpleEvent(description = "Halaman masuk fullscreen (video). Tutup via "
       + "HideCustomView.")
-  public void OnShowCustomView() {
-    Shared.fire(this, "OnShowCustomView");
+  public void CustomViewShown() {
+    Shared.fire(this, "CustomViewShown");
   }
 
   @SimpleEvent(description = "Usap cepat: id + arah (1 kanan, 2 kiri).")
@@ -5740,53 +5196,38 @@ public class Tools_Webview extends AndroidNonvisibleComponent
         Integer.valueOf(direction));
   }
 
-  @SimpleEvent(description = "ALIAS Sunny: error load (id + pesan + kode + "
-      + "url). Sama isi dengan ErrorReceived.")
   public void OnErrorReceived(int id, String message, int errorCode,
       String url) {
     Shared.fire(this, "OnErrorReceived", Integer.valueOf(id), message,
         Integer.valueOf(errorCode), url);
   }
 
-  @SimpleEvent(description = "ALIAS Sunny: progres load (id + 0-100). Sama "
-      + "isi dengan ProgressChanged.")
   public void OnProgressChanged(int id, int progress) {
     Shared.fire(this, "OnProgressChanged", Integer.valueOf(id),
         Integer.valueOf(progress));
   }
 
-  @SimpleEvent(description = "ALIAS Sunny: halaman minta download (id + url "
-      + "+ disposition + mime + size). Sama momen dengan DownloadNeeded.")
   public void OnDownloadNeeded(int id, String url,
       String contentDisposition, String mimeType, int size) {
     Shared.fire(this, "OnDownloadNeeded", Integer.valueOf(id), url,
         contentDisposition, mimeType, Integer.valueOf(size));
   }
 
-  @SimpleEvent(description = "ALIAS Sunny: console halaman (pesan + baris + "
-      + "sumber + level). Tanpa id (lihat ConsoleMessage untuk versi "
-      + "ber-id).")
   public void OnConsoleMessage(String message, int lineNumber,
       String sourceId, String level) {
     Shared.fire(this, "OnConsoleMessage", message,
         Integer.valueOf(lineNumber), sourceId, level);
   }
 
-  @SimpleEvent(description = "ALIAS Sunny: situs minta izin (list saja, tanpa "
-      + "id). Sama momen dengan OnWebPermissionRequest.")
   public void OnPermissionRequest(List<String> permissionsList) {
     YailList y = YailList.makeList(permissionsList);
     Shared.fire(this, "OnPermissionRequest", y);
   }
 
-  @SimpleEvent(description = "ALIAS Sunny: SSL error (kode saja, tanpa id). "
-      + "Sama momen dengan OnSslError.")
   public void OnReceivedSslError(int errorCode) {
     Shared.fire(this, "OnReceivedSslError", Integer.valueOf(errorCode));
   }
 
-  @SimpleEvent(description = "ALIAS Sunny: HTTP-auth (id + host + realm). "
-      + "Sama isi dengan OnHttpAuthRequest.")
   public void OnReceivedHttpAuthRequest(int id, String host, String realm) {
     Shared.fire(this, "OnReceivedHttpAuthRequest", Integer.valueOf(id),
         host, realm);
@@ -5797,57 +5238,6 @@ public class Tools_Webview extends AndroidNonvisibleComponent
       + "video-grabber (dedupe 3 detik).")
   public void MediaFound(int id, String url) {
     Shared.fire(this, "MediaFound", Integer.valueOf(id), url);
-  }
-
-  @SimpleEvent(description = "Opsional: refresh selesai (success + total " +
-      "tiap ember + message). Tak wajib dipasang; proteksi jalan sendiri.")
-  public void AdBlockUpdated(boolean success, int totalHost, int totalRule,
-      int totalWhite, int totalCosmetic, String message) {
-    Shared.fire(this, "AdBlockUpdated", Boolean.valueOf(success),
-        Integer.valueOf(totalHost), Integer.valueOf(totalRule),
-        Integer.valueOf(totalWhite), Integer.valueOf(totalCosmetic), message);
-  }
-
-  @SimpleEvent(description = "Progres refresh: done/total sumber (1-based).")
-  public void AdBlockProgressChanged(int done, int total) {
-    Shared.fire(this, "AdBlockProgressChanged",
-        Integer.valueOf(done), Integer.valueOf(total));
-  }
-
-  @SimpleEvent(description = "Opsional: host selesai dimuat (sukses + " +
-      "total + isi). Tak wajib dipasang.")
-  public void GotAdBlockHost(boolean success, int totalHost, String host) {
-    Shared.fire(this, "GotAdBlockHost", Boolean.valueOf(success),
-        Integer.valueOf(totalHost), host);
-  }
-
-  @SimpleEvent(description = "Opsional: rules selesai dimuat (sukses + " +
-      "total + isi). Tak wajib dipasang.")
-  public void GotAdBlockRules(boolean success, int totalRule, String rule) {
-    Shared.fire(this, "GotAdBlockRules", Boolean.valueOf(success),
-        Integer.valueOf(totalRule), rule);
-  }
-
-  @SimpleEvent(description = "Opsional: whitelist selesai dimuat (sukses " +
-      "+ total + isi). Tak wajib dipasang.")
-  public void GotAdBlockWhite(boolean success, int totalWhite, String white) {
-    Shared.fire(this, "GotAdBlockWhite", Boolean.valueOf(success),
-        Integer.valueOf(totalWhite), white);
-  }
-
-  @SimpleEvent(description = "Opsional: cosmetic selesai dimuat (sukses " +
-      "+ total + isi). Tak wajib dipasang.")
-  public void GotAdBlockCosmetic(boolean success, int totalCosmetic,
-      String cosmetic) {
-    Shared.fire(this, "GotAdBlockCosmetic", Boolean.valueOf(success),
-        Integer.valueOf(totalCosmetic), cosmetic);
-  }
-
-  @SimpleEvent(description = "Ganti interval selesai: sukses + tipe " +
-      "(All/Host/Rule/White/Cosmetic). Tipe itu langsung di-refresh.")
-  public void AdBlockIntervalChanged(boolean success, String type) {
-    Shared.fire(this, "AdBlockIntervalChanged", Boolean.valueOf(success),
-        type);
   }
 
   @SimpleEvent(description = "SATU-SATUNYA error Tools_Webview. component = "

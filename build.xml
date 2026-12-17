@@ -34,6 +34,9 @@
         <fileset dir="lib/deps">
           <include name="*.jar" />
         </fileset>
+        <fileset dir="tools/libs">
+          <include name="*.jar" />
+        </fileset>
       </classpath>
       <include name="**/helpers/*.java" />
     </javac>
@@ -52,6 +55,9 @@
           <include name="*.jar" />
         </fileset>
         <fileset dir="lib/deps">
+          <include name="*.jar" />
+        </fileset>
+        <fileset dir="tools/libs">
           <include name="*.jar" />
         </fileset>
       </classpath>
@@ -92,10 +98,21 @@
   </target>
 
   <target name="unjarExtensionLibraries">
+    <available file="tools/libs/zip4j.jar" property="vendoredLibsReady"/>
+    <fail unless="vendoredLibsReady" message="tools/libs/zip4j.jar hilang - Tools_Compress butuh library vendored (zip4j/commons-compress/xz)"/>
+    <available file="tools/libs/org.eclipse.paho.client.mqttv3.jar" property="pahoReady"/>
+    <fail unless="pahoReady" message="tools/libs/org.eclipse.paho.client.mqttv3.jar hilang - Tools_Net butuh library vendored Paho MQTT"/>
     <basename property="extensionClassFolder" file="${extension}" />
     <unzip dest="build/externalComponents-classes/${extensionClassFolder}">
       <fileset dir="build/externalComponents-classes/${extensionClassFolder}">
         <include name="**/*.jar" />
+      </fileset>
+    </unzip>
+    <!-- V2 Tools_Compress: library vendored (zip4j, commons-compress, xz)
+         di-unjar ke folder kelas ekstensi agar ter-dex bersama kode kita. -->
+    <unzip dest="build/externalComponents-classes/${extensionClassFolder}">
+      <fileset dir="tools/libs">
+        <include name="*.jar" />
       </fileset>
     </unzip>
   </target>
@@ -142,16 +159,21 @@
 
   <target name="dexExtension" depends="">
     <basename property="extensionType" file="${extension}" suffix=".jar"/>
-    <java jar="lib/appinventor/dx.jar"
+    <!-- V2 Fase A (2026-12-17): D8 dari tools/r8.jar menggantikan dx.jar.
+         Input/output sama persis dengan langkah dx lama. --lib menunjuk
+         android.jar template yang terverifikasi ada (submodule
+         extension-deps: lib/appinventor/android.jar). -->
+    <java classname="com.android.tools.r8.D8"
+          classpath="tools/r8.jar"
           fork="true"
           failonerror="true">
-      <arg value="--dex"/>
-      <arg value="--no-strict"/>
       <arg value="--output"/>
       <arg value="${ExternalComponent.dir}/${extensionType}/classes.jar"/>
+      <arg value="--lib"/>
+      <arg value="lib/appinventor/android.jar"/>
       <arg value="${ExternalComponent-class.dir}/${extensionType}.jar"/>
     </java>
-    <echo>Dexing extension: ${extensionType}</echo>
+    <echo>Dexing (D8) extension: ${extensionType}</echo>
   </target>
 
 
