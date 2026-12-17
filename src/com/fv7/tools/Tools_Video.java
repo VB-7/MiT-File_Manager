@@ -29,6 +29,7 @@ import com.google.appinventor.components.runtime.EventDispatcher;
 import com.google.appinventor.components.runtime.OnDestroyListener;
 import com.google.appinventor.components.annotations.Options;
 import com.fv7.tools.helpers.VideoFit;
+import com.fv7.tools.helpers.NativePack;
 import com.fv7.tools.helpers.VideoOrientation;
 import com.fv7.tools.helpers.VideoQuality;
 import com.google.appinventor.components.runtime.util.YailDictionary;
@@ -45,10 +46,13 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 
 @UsesPermissions("android.permission.INTERNET")
 @DesignerComponent(
-    version = 1,
+    version = 2,
     description = "Tools_Video V2: putar BANYAK video ber-id di dalam layout "
         + "(Arrangement MIT / dinamis), kontrol lengkap (pause, lanjutkan, stop, "
         + "seek, maju, mundur), volume/loop/bisu per id, header khusus, kualitas "
@@ -101,6 +105,23 @@ public class Tools_Video extends AndroidNonvisibleComponent
   private static int lastTouchedId = -1;
   private static volatile String ytQuality = "Auto";
   private static volatile int packProgress = 0;
+  private static volatile boolean packLoaded = false;
+  private static volatile ClassLoader packLoader = null;
+  private static volatile String packError = "";
+  private static Object vlcLib = null;
+  private static final Map<Integer, Object> vlcPlayers =
+      new LinkedHashMap<Integer, Object>();
+  private static final Map<Integer, View> vlcViews =
+      new LinkedHashMap<Integer, View>();
+  private static int vlcEvPlaying = -991;
+  private static int vlcEvPaused = -991;
+  private static int vlcEvStopped = -991;
+  private static int vlcEvEnd = -991;
+  private static int vlcEvError = -991;
+  private static final String VIDEO_SHA1_ARM64 = "";
+  private static final String VIDEO_SHA1_ARMEABI = "";
+  private static final String[] VIDEO_LOAD_FIRST = {"libc++_shared", "libvlc"};
+  private static final String[] VIDEO_LOAD_LAST = {"libvlcjni"};
   private static final java.util.Set<String> EXOTIC_EXT =
       new HashSet<String>(java.util.Arrays.asList(
           "avi", "wmv", "flv", "rm", "rmvb", "ogv", "divx", "xvid"));
@@ -129,6 +150,19 @@ public class Tools_Video extends AndroidNonvisibleComponent
               int dur = vv.getDuration();
               int pct = dur > 0 ? (int) Math.min(100L, pos * 100L / dur) : 0;
               VideoProgressChanged(vid, pos, dur, pct);
+            } else if (vv == null && ready) {
+              Object vp = vlcOf(vid);
+              if (vp != null && vlcBool(vp, "isPlaying")) {
+                long posL = vlcLong(vp, "getTime", 0);
+                long durL = vlcLong(vp, "getLength", 0);
+                int pos = posL > Integer.MAX_VALUE
+                    ? Integer.MAX_VALUE : (int) posL;
+                int dur = durL > Integer.MAX_VALUE
+                    ? Integer.MAX_VALUE : (int) durL;
+                int pct = dur > 0
+                    ? (int) Math.min(100L, pos * 100L / dur) : 0;
+                VideoProgressChanged(vid, pos, dur, pct);
+              }
             }
           } catch (Exception e) {
             // abaikan per-id
@@ -188,6 +222,10 @@ public class Tools_Video extends AndroidNonvisibleComponent
         float v = volFloatV(volume);
         mp.setVolume(v, v);
       }
+      Object vp = vlcOf(id);
+      if (vp != null) {
+        vlcCall1(vp, "setVolume", Integer.TYPE, Integer.valueOf(volume));
+      }
     } catch (Exception e) {
       // abaikan
     }
@@ -202,6 +240,18 @@ public class Tools_Video extends AndroidNonvisibleComponent
             try {
               Boolean r = readies.get(en.getKey());
               if (r != null && r.booleanValue() && en.getValue().isPlaying()) {
+                need = true;
+                break;
+              }
+            } catch (Exception e) {
+              // abaikan per-id
+            }
+          }
+          for (Map.Entry<Integer, Object> en : vlcPlayers.entrySet()) {
+            try {
+              Boolean r = readies.get(en.getKey());
+              if (r != null && r.booleanValue()
+                  && vlcBool(en.getValue(), "isPlaying")) {
                 need = true;
                 break;
               }
@@ -362,6 +412,43 @@ public class Tools_Video extends AndroidNonvisibleComponent
                   views.remove(Integer.valueOf(id));
                   readies.remove(Integer.valueOf(id));
                 }
+              }
+            }
+            String sv0 = Shared.clean(path);
+            String low0 = sv0.toLowerCase(java.util.Locale.US);
+            if (sv0.length() > 0 && !low0.contains("youtube.com")
+                && !low0.contains("youtu.be")) {
+              String ext0 = extOf(sv0);
+              if (EXOTIC_EXT.contains(ext0)) {
+                Object existingVlc = vlcOf(id);
+                if (existingVlc != null) {
+                  if (vlcBool(existingVlc, "isPlaying")) {
+                    Shared.err(Tools_Video.this, "Video", id,
+                        "ID " + id + " masih main (Pause / Stop dulu)");
+                    return;
+                  }
+                  releaseVlc(id);
+                }
+                if (!isVideoPackReadyInternal()) {
+                  stopStatic(id);
+                  Shared.err(Tools_Video.this, "Video", id,
+                      "[CODEC] format ." + ext0 + " butuh paket codec; "
+                          + "panggil DownloadVideoPack dulu");
+                  VideoPackReady(false, "paket codec video belum siap");
+                  return;
+                }
+                android.net.Uri vuri = vlcUriFor(sv0, id);
+                if (vuri == null) {
+                  stopStatic(id);
+                  return;
+                }
+                if (playVlc(id, vg, width, height, vuri)) {
+                  return;
+                }
+                stopStatic(id);
+                Shared.err(Tools_Video.this, "Video", id,
+                    "[CODEC] mesin VLC gagal memulai format ." + ext0);
+                return;
               }
             }
             VideoView vv;
@@ -660,6 +747,14 @@ public class Tools_Video extends AndroidNonvisibleComponent
       + "Cek status via IsVideoPaused.")
   public void PauseVideo(int id) {
     try {
+      Object vp = vlcOf(id);
+      if (vp != null) {
+        if (readyOf(id) && vlcBool(vp, "isPlaying")) {
+          vlcCall0(vp, "pause");
+          updateTickState();
+        }
+        return;
+      }
       VideoView vv = viewOf(id);
       if (vv != null && readyOf(id) && vv.isPlaying()) {
         vv.pause();
@@ -675,6 +770,14 @@ public class Tools_Video extends AndroidNonvisibleComponent
       + "Cek status via IsVideoPaused.")
   public void ResumeVideo(int id) {
     try {
+      Object vp = vlcOf(id);
+      if (vp != null) {
+        if (readyOf(id) && !vlcBool(vp, "isPlaying")) {
+          vlcCall0(vp, "play");
+          updateTickState();
+        }
+        return;
+      }
       VideoView vv = viewOf(id);
       if (vv != null && readyOf(id) && !vv.isPlaying()) {
         vv.start();
@@ -692,6 +795,16 @@ public class Tools_Video extends AndroidNonvisibleComponent
       + "Bersih total via RemoveVideoId.")
   public void StopVideo(int id) {
     try {
+      if (vlcOf(id) != null) {
+        releaseVlc(id);
+        synchronized (videoLock) {
+          readies.remove(Integer.valueOf(id));
+          mps.remove(Integer.valueOf(id));
+          mutedPrev.remove(Integer.valueOf(id));
+        }
+        updateTickState();
+        return;
+      }
       VideoView vv = viewOf(id);
       if (vv != null) {
         try {
@@ -722,6 +835,13 @@ public class Tools_Video extends AndroidNonvisibleComponent
       + "Slider (matikan controller bawaan bila rebutan). Tanpa feedback.")
   public void SetSeekVideo(int id, int position) {
     try {
+      Object vp = vlcOf(id);
+      if (vp != null) {
+        if (readyOf(id)) {
+          vlcSeek(vp, position);
+        }
+        return;
+      }
       VideoView vv = viewOf(id);
       if (vv != null && readyOf(id)) {
         vv.seekTo(position < 0 ? 0 : position);
@@ -734,6 +854,23 @@ public class Tools_Video extends AndroidNonvisibleComponent
 
   private void seekBySeconds(int id, int seconds) {
     try {
+      Object vp = vlcOf(id);
+      if (vp != null) {
+        if (readyOf(id)) {
+          long pos = vlcLong(vp, "getTime", 0);
+          long dur = vlcLong(vp, "getLength", 0);
+          long np = pos + seconds * 1000L;
+          if (np < 0) {
+            np = 0;
+          }
+          if (dur > 0 && np > dur) {
+            np = dur;
+          }
+          vlcSeek(vp, np > Integer.MAX_VALUE
+              ? Integer.MAX_VALUE : (int) np);
+        }
+        return;
+      }
       VideoView vv = viewOf(id);
       if (vv != null && readyOf(id)) {
         int pos = vv.getCurrentPosition();
@@ -772,6 +909,11 @@ public class Tools_Video extends AndroidNonvisibleComponent
   @SimpleFunction(description = "Posisi video sekarang dalam milidetik. 0 bila belum siap.")
   public int GetVideoPosition(int id) {
     try {
+      Object vp = vlcOf(id);
+      if (vp != null && readyOf(id)) {
+        long p = vlcLong(vp, "getTime", 0);
+        return p > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) p;
+      }
       VideoView vv = viewOf(id);
       if (vv != null && readyOf(id)) {
         return vv.getCurrentPosition();
@@ -785,6 +927,14 @@ public class Tools_Video extends AndroidNonvisibleComponent
   @SimpleFunction(description = "Durasi video dalam milidetik. 0 bila belum siap.")
   public int GetVideoDuration(int id) {
     try {
+      Object vp = vlcOf(id);
+      if (vp != null && readyOf(id)) {
+        long d = vlcLong(vp, "getLength", 0);
+        if (d < 0) {
+          d = 0;
+        }
+        return d > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) d;
+      }
       VideoView vv = viewOf(id);
       if (vv != null && readyOf(id)) {
         int d = vv.getDuration();
@@ -861,8 +1011,12 @@ public class Tools_Video extends AndroidNonvisibleComponent
   /** Hentikan + lepas satu video ber-id. Dipakai komponen + Tools_Base. */
   public static void stopStatic(int id) {
     VideoView vv;
+    Object vp;
+    View lv;
     synchronized (videoLock) {
       vv = views.remove(Integer.valueOf(id));
+      vp = vlcPlayers.remove(Integer.valueOf(id));
+      lv = vlcViews.remove(Integer.valueOf(id));
       readies.remove(Integer.valueOf(id));
       mps.remove(Integer.valueOf(id));
       mutedPrev.remove(Integer.valueOf(id));
@@ -895,6 +1049,21 @@ public class Tools_Video extends AndroidNonvisibleComponent
           }
         } catch (Exception e) {
           // abaikan
+        }
+      } catch (Exception e) {
+        // abaikan
+      }
+    }
+    if (vp != null) {
+      try { vp.getClass().getMethod("stop").invoke(vp); }
+      catch (Exception e) { /* abaikan */ }
+      try { vp.getClass().getMethod("release").invoke(vp); }
+      catch (Exception e) { /* abaikan */ }
+    }
+    if (lv != null) {
+      try {
+        if (lv.getParent() instanceof ViewGroup) {
+          ((ViewGroup) lv.getParent()).removeView(lv);
         }
       } catch (Exception e) {
         // abaikan
@@ -981,6 +1150,10 @@ public class Tools_Video extends AndroidNonvisibleComponent
       + "belum Stop/selesai). False = main/berhenti/belum ada.")
   public boolean IsVideoPaused(int id) {
     try {
+      Object vp = vlcOf(id);
+      if (vp != null) {
+        return readyOf(id) && !vlcBool(vp, "isPlaying");
+      }
       VideoView vv = viewOf(id);
       return vv != null && readyOf(id) && !vv.isPlaying();
     } catch (Exception e) {
@@ -1217,6 +1390,22 @@ public class Tools_Video extends AndroidNonvisibleComponent
       } catch (Exception e) {
         Shared.err(this, "Video", id, "gagal menerapkan ukuran tampilan");
       }
+    } else {
+      View lv = vlcViewOf(id);
+      if (lv != null) {
+        try {
+          ViewGroup.LayoutParams lp = lv.getLayoutParams();
+          if (lp == null) {
+            lp = new ViewGroup.LayoutParams(mit_lp(width), mit_lp(height));
+          } else {
+            lp.width = mit_lp(width);
+            lp.height = mit_lp(height);
+          }
+          lv.setLayoutParams(lp);
+        } catch (Exception e) {
+          Shared.err(this, "Video", id, "gagal menerapkan ukuran tampilan");
+        }
+      }
     }
   }
 
@@ -1273,10 +1462,50 @@ public class Tools_Video extends AndroidNonvisibleComponent
   }
 
   private boolean isVideoPackReadyInternal() {
+    if (packLoaded) {
+      return true;
+    }
     try {
-      File pf = videoPackFile();
-      return pf.exists() && pf.length() > 0;
+      if (!NativePack.installedOnDisk(context, "video", videoAbi())) {
+        return false;
+      }
+      return ensureVideoPackLoaded();
     } catch (Exception e) {
+      return false;
+    }
+  }
+
+  private String expectedVideoSha1() {
+    String abi = videoAbi();
+    if (abi != null && abi.indexOf("arm64") >= 0) {
+      return VIDEO_SHA1_ARM64;
+    }
+    if (abi != null && abi.indexOf("armeabi") >= 0) {
+      return VIDEO_SHA1_ARMEABI;
+    }
+    return "";
+  }
+
+  private boolean ensureVideoPackLoaded() {
+    if (packLoaded) {
+      return true;
+    }
+    synchronized (videoLock) {
+      if (packLoaded) {
+        return true;
+      }
+      NativePack.Result r = NativePack.install(context, "video", videoAbi(),
+          videoPackFile(), expectedVideoSha1(), VIDEO_LOAD_FIRST,
+          VIDEO_LOAD_LAST);
+      if (r.ok) {
+        packLoader = r.loader;
+        packLoaded = true;
+        packError = "";
+        return true;
+      }
+      packLoader = null;
+      packLoaded = false;
+      packError = r.error;
       return false;
     }
   }
@@ -1300,6 +1529,9 @@ public class Tools_Video extends AndroidNonvisibleComponent
     new Thread(new Runnable() {
       public void run() {
         packProgress = 0;
+        packLoaded = false;
+        packLoader = null;
+        vlcLib = null;
         HttpURLConnection conn = null;
         try {
           URL url = new URL(
@@ -1346,7 +1578,21 @@ public class Tools_Video extends AndroidNonvisibleComponent
           }
           packProgress = 100;
           VideoPackProgress(100, total, total);
-          VideoPackReady(true, dst.getAbsolutePath());
+          NativePack.Result ir = NativePack.install(context, "video",
+              videoAbi(), dst, expectedVideoSha1(), VIDEO_LOAD_FIRST,
+              VIDEO_LOAD_LAST);
+          if (ir.ok) {
+            packLoader = ir.loader;
+            packLoaded = true;
+            packError = "";
+            VideoPackReady(true, ir.dir.getAbsolutePath());
+          } else {
+            packLoader = null;
+            packLoaded = false;
+            packError = ir.error;
+            VideoPackReady(false,
+                "pack terunduh tapi gagal dipasang: " + ir.error);
+          }
         } catch (Exception e) {
           String m = e.getMessage();
           Shared.err(Tools_Video.this, "VideoPack", 0,
@@ -1364,6 +1610,468 @@ public class Tools_Video extends AndroidNonvisibleComponent
         }
       }
     }).start();
+  }
+
+  // ================= mesin VLC (pack terpasang) =================
+  // Reflektif seperti loader RAR: kandidat tanda tangan dicoba berurutan,
+  // kegagalan semua kandidat = error lantang [CODEC], bukan diam.
+
+  private Object vlcOf(int id) {
+    synchronized (videoLock) {
+      return vlcPlayers.get(Integer.valueOf(id));
+    }
+  }
+
+  private View vlcViewOf(int id) {
+    synchronized (videoLock) {
+      return vlcViews.get(Integer.valueOf(id));
+    }
+  }
+
+  private boolean vlcBool(Object obj, String name) {
+    try {
+      Object v = obj.getClass().getMethod(name).invoke(obj);
+      return Boolean.TRUE.equals(v);
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  private int vlcInt(Object obj, String name, int err) {
+    try {
+      Object v = obj.getClass().getMethod(name).invoke(obj);
+      if (v instanceof Number) {
+        return ((Number) v).intValue();
+      }
+      return err;
+    } catch (Exception e) {
+      return err;
+    }
+  }
+
+  private long vlcLong(Object obj, String name, long err) {
+    try {
+      Object v = obj.getClass().getMethod(name).invoke(obj);
+      if (v instanceof Number) {
+        return ((Number) v).longValue();
+      }
+      return err;
+    } catch (Exception e) {
+      return err;
+    }
+  }
+
+  private void vlcCall0(Object obj, String name) {
+    try {
+      obj.getClass().getMethod(name).invoke(obj);
+    } catch (Exception e) {
+      // abaikan: kandidat tunggal, kegagalan ditoleransi di titik ini
+    }
+  }
+
+  private boolean vlcCall1(Object obj, String name, Class<?> param,
+      Object arg) {
+    try {
+      obj.getClass().getMethod(name, param).invoke(obj, arg);
+      return true;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  private void vlcSeek(Object player, int positionMs) {
+    if (vlcCall1(player, "seekTo", Integer.TYPE,
+        Integer.valueOf(positionMs < 0 ? 0 : positionMs))) {
+      return;
+    }
+    vlcCall1(player, "setTime", Long.TYPE,
+        Long.valueOf(positionMs < 0 ? 0 : positionMs));
+  }
+
+  private void releaseVlc(int id) {
+    Object p;
+    View v;
+    synchronized (videoLock) {
+      p = vlcPlayers.remove(Integer.valueOf(id));
+      v = vlcViews.remove(Integer.valueOf(id));
+    }
+    if (p != null) {
+      vlcCall0(p, "stop");
+      vlcCall0(p, "release");
+    }
+    if (v != null) {
+      detach(v);
+    }
+  }
+
+  private Object createLibVlc(ClassLoader loader) {
+    try {
+      Class<?> cls = Class.forName("org.videolan.libvlc.LibVLC", true, loader);
+      try {
+        return cls.getConstructor(Context.class).newInstance(activity);
+      } catch (Exception e1) {
+        // coba bentuk berikutnya
+      }
+      try {
+        return cls.getConstructor(Context.class, ArrayList.class)
+            .newInstance(activity, new ArrayList<String>());
+      } catch (Exception e2) {
+        // coba bentuk berikutnya
+      }
+      java.lang.reflect.Constructor<?>[] cs = cls.getConstructors();
+      for (int i = 0; i < cs.length; i = i + 1) {
+        Class<?>[] pts = cs[i].getParameterTypes();
+        if (pts.length < 1 || pts.length > 2 || pts[0] != Context.class) {
+          continue;
+        }
+        try {
+          if (pts.length == 1) {
+            return cs[i].newInstance(activity);
+          }
+          Object second = ArrayList.class.isAssignableFrom(pts[1])
+              ? new ArrayList<String>() : null;
+          return cs[i].newInstance(activity, second);
+        } catch (Exception e) {
+          // coba konstruktor berikutnya
+        }
+      }
+      return null;
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  private void resolveVlcEventCodes(ClassLoader loader) {
+    if (vlcEvPlaying != -991) {
+      return;
+    }
+    try {
+      Class<?> evCls = Class.forName(
+          "org.videolan.libvlc.MediaPlayer$Event", true, loader);
+      java.lang.reflect.Field[] fs = evCls.getDeclaredFields();
+      for (int i = 0; i < fs.length; i = i + 1) {
+        try {
+          int mod = fs[i].getModifiers();
+          if (!java.lang.reflect.Modifier.isStatic(mod)
+              || fs[i].getType() != Integer.TYPE) {
+            continue;
+          }
+          fs[i].setAccessible(true);
+          int val = fs[i].getInt(null);
+          String n = fs[i].getName().toLowerCase(java.util.Locale.US);
+          if (n.indexOf("playing") >= 0) {
+            vlcEvPlaying = val;
+          } else if (n.indexOf("paused") >= 0) {
+            vlcEvPaused = val;
+          } else if (n.indexOf("stopped") >= 0) {
+            vlcEvStopped = val;
+          } else if (n.indexOf("endreached") >= 0 || n.endsWith("end")) {
+            vlcEvEnd = val;
+          } else if (n.indexOf("error") >= 0) {
+            vlcEvError = val;
+          }
+        } catch (Exception e) {
+          // abaikan field ini
+        }
+      }
+    } catch (Exception e) {
+      // abaikan, fallback konstanta di bawah
+    }
+    if (vlcEvPlaying == -991) {
+      vlcEvPlaying = 0x104;
+    }
+    if (vlcEvPaused == -991) {
+      vlcEvPaused = 0x105;
+    }
+    if (vlcEvStopped == -991) {
+      vlcEvStopped = 0x106;
+    }
+    if (vlcEvEnd == -991) {
+      vlcEvEnd = 0x109;
+    }
+    if (vlcEvError == -991) {
+      vlcEvError = 0x10a;
+    }
+  }
+
+  private int vlcEventType(Object ev) {
+    int t = vlcInt(ev, "getType", -1);
+    if (t != -1) {
+      return t;
+    }
+    try {
+      java.lang.reflect.Field f = ev.getClass().getDeclaredField("mType");
+      f.setAccessible(true);
+      return f.getInt(ev);
+    } catch (Exception e) {
+      return -1;
+    }
+  }
+
+  private boolean vlcAttach(Object player, Object layout, View view) {
+    ArrayList<Object> targets = new ArrayList<Object>();
+    targets.add(player);
+    try {
+      Object vout = player.getClass().getMethod("getVLCVout").invoke(player);
+      if (vout != null) {
+        targets.add(vout);
+      }
+    } catch (Exception e) {
+      // abaikan, targets player saja
+    }
+    for (int ti = 0; ti < targets.size(); ti = ti + 1) {
+      Object t = targets.get(ti);
+      Method[] ms = t.getClass().getMethods();
+      for (int mi = 0; mi < ms.length; mi = mi + 1) {
+        Method m = ms[mi];
+        if (!m.getName().equals("attachViews")
+            && !m.getName().equals("setVideoView")) {
+          continue;
+        }
+        Class<?>[] pts = m.getParameterTypes();
+        try {
+          if (pts.length == 1) {
+            if (pts[0].isArray()) {
+              m.invoke(t, (Object) new View[]{view});
+              return true;
+            }
+            if (pts[0].isAssignableFrom(layout.getClass())) {
+              m.invoke(t, layout);
+              return true;
+            }
+            if (View.class.isAssignableFrom(pts[0])) {
+              m.invoke(t, view);
+              return true;
+            }
+          } else if (pts.length == 2) {
+            Object a0 = null;
+            if (pts[0].isAssignableFrom(layout.getClass())) {
+              a0 = layout;
+            } else if (View.class.isAssignableFrom(pts[0])) {
+              a0 = view;
+            } else {
+              continue;
+            }
+            m.invoke(t, a0, null);
+            return true;
+          }
+        } catch (Exception e) {
+          // coba kandidat berikutnya
+        }
+      }
+    }
+    return false;
+  }
+
+  private void installVlcListener(final int id, final Object player,
+      ClassLoader loader, Class<?> mpCls) {
+    try {
+      resolveVlcEventCodes(loader);
+      final Class<?> iface = Class.forName(
+          "org.videolan.libvlc.MediaPlayer$EventListener", true, loader);
+      Object proxy = Proxy.newProxyInstance(loader,
+          new Class<?>[]{iface}, new InvocationHandler() {
+            public Object invoke(Object pr, Method method, Object[] args) {
+              if (method.getName().equals("onEvent") && args != null
+                  && args.length > 0 && args[0] != null) {
+                final int type = vlcEventType(args[0]);
+                try {
+                  activity.runOnUiThread(new Runnable() {
+                    public void run() {
+                      handleVlcEvent(id, player, type);
+                    }
+                  });
+                } catch (Exception e) {
+                  // abaikan
+                }
+              }
+              return null;
+            }
+          });
+      try {
+        mpCls.getMethod("setEventListener", iface).invoke(player, proxy);
+      } catch (Exception e) {
+        // listener bersifat tambahan; polling tick tetap melaporkan progres
+      }
+    } catch (Exception e) {
+      // abaikan, polling tick tetap berjalan
+    }
+  }
+
+  private void handleVlcEvent(final int id, final Object fPlayer,
+      final int type) {
+    try {
+      Object cur = vlcOf(id);
+      if (cur != fPlayer) {
+        return;
+      }
+      if (type == vlcEvPlaying) {
+        synchronized (videoLock) {
+          readies.put(Integer.valueOf(id), Boolean.TRUE);
+          lastTouchedId = id;
+        }
+        int vol = mutedPrevRead(id) ? 0 : effVolInt(id);
+        vlcCall1(fPlayer, "setVolume", Integer.TYPE,
+            Integer.valueOf(vol));
+        int dur = (int) Math.min((long) Integer.MAX_VALUE,
+            vlcLong(fPlayer, "getLength", 0));
+        VideoStarted(id, dur < 0 ? 0 : dur);
+        updateTickState();
+      } else if (type == vlcEvEnd) {
+        if (effLoop(id)) {
+          vlcSeek(fPlayer, 0);
+          vlcCall0(fPlayer, "play");
+          return;
+        }
+        releaseVlc(id);
+        synchronized (videoLock) {
+          readies.put(Integer.valueOf(id), Boolean.FALSE);
+        }
+        VideoFinished(id);
+        updateTickState();
+      } else if (type == vlcEvError) {
+        releaseVlc(id);
+        synchronized (videoLock) {
+          readies.put(Integer.valueOf(id), Boolean.FALSE);
+        }
+        Shared.err(Tools_Video.this, "Video", id,
+            "[CODEC] mesin VLC gagal memutar / format tidak didukung");
+        updateTickState();
+      } else {
+        updateTickState();
+      }
+    } catch (Exception e) {
+      // abaikan kegagalan penanganan event
+    }
+  }
+
+  private boolean mutedPrevRead(int id) {
+    synchronized (videoLock) {
+      return mutedPrev.containsKey(Integer.valueOf(id));
+    }
+  }
+
+  private android.net.Uri vlcUriFor(String sv, int id) {
+    try {
+      if (sv.regionMatches(true, 0, "http", 0, 4)) {
+        synchronized (videoLock) {
+          kindsById.put(Integer.valueOf(id), "http");
+        }
+        return android.net.Uri.parse(sv);
+      }
+      if (Shared.isContentUri(sv)) {
+        synchronized (videoLock) {
+          kindsById.put(Integer.valueOf(id), "content");
+        }
+        return android.net.Uri.parse(sv);
+      }
+      if (Shared.isAssetPath(sv)) {
+        File cache = context.getCacheDir();
+        if (!cache.exists()) {
+          cache.mkdirs();
+        }
+        File dst = new File(cache, "vid_" + id + "_"
+            + Shared.sanitize(Shared.fileNameOf(Shared.assetName(sv))));
+        InputStream in = context.getAssets().open(Shared.assetName(sv));
+        try {
+          FileOutputStream out = new FileOutputStream(dst);
+          try {
+            Shared.copyStream(in, out);
+          } finally {
+            try { out.close(); } catch (Exception e) { /* abaikan */ }
+          }
+        } finally {
+          try { in.close(); } catch (Exception e) { /* abaikan */ }
+        }
+        synchronized (videoLock) {
+          kindsById.put(Integer.valueOf(id), "asset");
+        }
+        return android.net.Uri.fromFile(dst);
+      }
+      File f = Shared.resolveRooted(sv);
+      if (f == null || !f.exists()) {
+        Shared.err(Tools_Video.this, "Video", id,
+            "[FILE] file tidak ada: " + sv);
+        return null;
+      }
+      synchronized (videoLock) {
+        kindsById.put(Integer.valueOf(id), "file");
+      }
+      return android.net.Uri.fromFile(f);
+    } catch (Exception e) {
+      String m = e.getMessage();
+      Shared.err(Tools_Video.this, "Video", id,
+          "[FILE] sumber tidak terbaca" + (m == null ? "" : ": " + m));
+      return null;
+    }
+  }
+
+  private boolean playVlc(final int id, ViewGroup vg, int width, int height,
+      android.net.Uri uri) {
+    try {
+      ClassLoader loader = packLoader;
+      if (loader == null && !ensureVideoPackLoaded()) {
+        return false;
+      }
+      loader = packLoader;
+      if (loader == null) {
+        return false;
+      }
+      if (vlcLib == null) {
+        vlcLib = createLibVlc(loader);
+        if (vlcLib == null) {
+          return false;
+        }
+      }
+      Class<?> libCls = Class.forName("org.videolan.libvlc.LibVLC",
+          true, loader);
+      Class<?> mpCls = Class.forName("org.videolan.libvlc.MediaPlayer",
+          true, loader);
+      Class<?> mediaCls = Class.forName("org.videolan.libvlc.Media",
+          true, loader);
+      Class<?> layoutCls = Class.forName(
+          "org.videolan.libvlc.util.VLCVideoLayout", true, loader);
+      Object layout = layoutCls.getConstructor(Context.class)
+          .newInstance(activity);
+      Object player = mpCls.getConstructor(libCls).newInstance(vlcLib);
+      View lv = (View) layout;
+      ViewGroup.LayoutParams lp = new ViewGroup.LayoutParams(
+          mit_lp(width), mit_lp(height));
+      vg.addView(lv, lp);
+      synchronized (videoLock) {
+        vlcViews.put(Integer.valueOf(id), lv);
+        vlcPlayers.put(Integer.valueOf(id), player);
+        readies.put(Integer.valueOf(id), Boolean.FALSE);
+      }
+      if (!vlcAttach(player, layout, lv)) {
+        releaseVlc(id);
+        return false;
+      }
+      installVlcListener(id, player, loader, mpCls);
+      Object media = null;
+      try {
+        media = mediaCls.getConstructor(libCls, android.net.Uri.class)
+            .newInstance(vlcLib, uri);
+      } catch (Exception e1) {
+        media = mediaCls.getConstructor(libCls, String.class)
+            .newInstance(vlcLib, uri.toString());
+      }
+      mpCls.getMethod("setMedia", mediaCls).invoke(player, media);
+      try {
+        mediaCls.getMethod("release").invoke(media);
+      } catch (Exception e) {
+        // abaikan
+      }
+      mpCls.getMethod("play").invoke(player);
+      return true;
+    } catch (Exception e) {
+      try {
+        releaseVlc(id);
+      } catch (Exception ignored) {
+        // abaikan
+      }
+      return false;
+    }
   }
 
   // ================= pengaturan =================
@@ -1552,6 +2260,14 @@ public class Tools_Video extends AndroidNonvisibleComponent
       }
       for (int i = 0; i < keys.size(); i = i + 1) {
         stopStatic(keys.get(i).intValue());
+      }
+    } catch (Exception e) {
+      // abaikan
+    }
+    try {
+      if (vlcLib != null) {
+        vlcCall0(vlcLib, "release");
+        vlcLib = null;
       }
     } catch (Exception e) {
       // abaikan

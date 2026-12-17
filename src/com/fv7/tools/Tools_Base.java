@@ -605,13 +605,19 @@ public class Tools_Base extends AndroidNonvisibleComponent {
 
   @SimpleFunction(description = "Versi paket Tools (sama untuk semua Tools_* dalam satu .aix: wajib SAMA semua per rilis; beda = bug kemasan).")
   public int GetToolsVersion() {
-    return 1;
+    return 2;
   }
 
   @SimpleFunction(description = "BACA: catatan update paket Tools (dibaca lewat blok, "
       + "karena panel info extension tidak bisa diubah manual).")
   public String GetWhatsNew() {
-    return "V2 2026-12-17 (lembaran baru, semua tool mulai versi 1): "
+    return "V41 (paket V2 ke-2): Tools_Audio dan Tools_Video kini BENAR-BENAR "
+        + "memasang pack codec (verifikasi SHA-1, ekstrak .so + classes.dex, "
+        + "muat library urut dependency, engine FFmpegKit/LibVLC) - format "
+        + "eksotik audio ditranscode ke WAV, video eksotik diputar LibVLC. "
+        + "Nama/urutan blok lama TIDAK berubah; Is*PackReady kini berarti "
+        + "pack terpasang dan termuat. "
+        + "V2 2026-12-17 (lembaran baru, semua tool mulai versi 1): "
         + "RENAME (breaking, blok lama merah - pasang ulang): JsonEncode->GetJsonText; "
         + "JsonDecode->GetJsonValue; UriEncode->GetUriEncoded; UriDecode->GetUriDecoded; "
         + "CreateUniqueTagId->GetUniqueTagId; CreateSuggestedUniqueTagId->GetSuggestedUniqueTagId. "

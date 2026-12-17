@@ -22,6 +22,7 @@ import com.google.appinventor.components.runtime.AndroidNonvisibleComponent;
 import com.google.appinventor.components.runtime.ComponentContainer;
 import com.google.appinventor.components.runtime.EventDispatcher;
 import com.google.appinventor.components.runtime.OnDestroyListener;
+import com.fv7.tools.helpers.NativePack;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -34,10 +35,11 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.lang.reflect.Method;
 
 @UsesPermissions("android.permission.INTERNET")
 @DesignerComponent(
-    version = 1,
+    version = 2,
     description = "Tools_Audio V2: putar BANYAK audio ber-id (background, tanpa tampilan), "
         + "kontrol pause/resume/seek/maju/mundur, loop, volume, kecepatan, notifikasi media, "
         + "dan pack native opsional. Satu id = satu audio, bisa jalan bareng. Id dikelola "
@@ -84,6 +86,16 @@ public class Tools_Audio extends AndroidNonvisibleComponent
   private final Map<Integer, Integer> notifColors = new HashMap<Integer, Integer>();
   private final Map<Integer, Integer> notifProgress = new HashMap<Integer, Integer>();
   private static volatile int packProgress = -1;
+  private static volatile boolean packLoaded = false;
+  private static volatile ClassLoader packLoader = null;
+  private static volatile String packError = "";
+  private static final java.util.Set<Integer> transcodingIds =
+      new java.util.HashSet<Integer>();
+  private static final String AUDIO_SHA1_ARM64 = "";
+  private static final String AUDIO_SHA1_ARMEABI = "";
+  private static final String[] AUDIO_LOAD_FIRST = {"libc++_shared"};
+  private static final String[] AUDIO_LOAD_LAST =
+      {"libffmpegkit", "libffmpegkit_abidetect"};
   private static final java.util.Set<String> EXOTIC_EXT = new HashSet<String>();
   static {
     EXOTIC_EXT.add("wma"); EXOTIC_EXT.add("ape"); EXOTIC_EXT.add("ac3");
@@ -403,6 +415,7 @@ public class Tools_Audio extends AndroidNonvisibleComponent
     synchronized (audioLock) {
       mp = players.remove(Integer.valueOf(id));
       readies.remove(Integer.valueOf(id));
+      transcodingIds.remove(Integer.valueOf(id));
     }
     if (mp != null) {
       try { mp.stop(); } catch (Exception e) { android.util.Log.e("ToolsAudio", "stop gagal", e); }
@@ -418,6 +431,7 @@ public class Tools_Audio extends AndroidNonvisibleComponent
       mp = players.remove(Integer.valueOf(id));
       readies.remove(Integer.valueOf(id));
       heldIds.remove(Integer.valueOf(id));
+      transcodingIds.remove(Integer.valueOf(id));
     }
     if (mp != null) {
       try { mp.stop(); } catch (Exception e) { android.util.Log.e("ToolsAudio", "stop gagal", e); }
@@ -477,9 +491,19 @@ public class Tools_Audio extends AndroidNonvisibleComponent
               }
               mp.setDataSource(context, uu);
             } else {
-              if (EXOTIC_EXT.contains(ext) && !isAudioPackReadyInternal()) {
-                Shared.err(Tools_Audio.this, "Audio", id,
-                    "[CODEC] format " + ext + " butuh pack, panggil DownloadAudioPack");
+              if (EXOTIC_EXT.contains(ext)) {
+                if (!isAudioPackReadyInternal()) {
+                  Shared.err(Tools_Audio.this, "Audio", id,
+                      "[CODEC] format " + ext + " butuh pack, panggil DownloadAudioPack");
+                  return;
+                }
+                File srcFile = resolveAudioFile(sa, id);
+                if (srcFile == null) {
+                  try { mp.release(); } catch (Exception e) { /* abaikan */ }
+                  return;
+                }
+                try { mp.release(); } catch (Exception e) { /* abaikan */ }
+                playExoticAudio(id, srcFile, ext);
                 return;
               }
               if (sa.startsWith("file://")) {
@@ -1079,10 +1103,50 @@ public class Tools_Audio extends AndroidNonvisibleComponent
   }
 
   private boolean isAudioPackReadyInternal() {
+    if (packLoaded) {
+      return true;
+    }
     try {
-      File f = audioPackFile();
-      return f.exists() && f.length() > 0;
+      if (!NativePack.installedOnDisk(context, "audio", audioAbi())) {
+        return false;
+      }
+      return ensureAudioPackLoaded();
     } catch (Exception e) {
+      return false;
+    }
+  }
+
+  private String expectedAudioSha1() {
+    String abi = audioAbi();
+    if (abi != null && abi.indexOf("arm64") >= 0) {
+      return AUDIO_SHA1_ARM64;
+    }
+    if (abi != null && abi.indexOf("armeabi") >= 0) {
+      return AUDIO_SHA1_ARMEABI;
+    }
+    return "";
+  }
+
+  private boolean ensureAudioPackLoaded() {
+    if (packLoaded) {
+      return true;
+    }
+    synchronized (audioLock) {
+      if (packLoaded) {
+        return true;
+      }
+      NativePack.Result r = NativePack.install(context, "audio", audioAbi(),
+          audioPackFile(), expectedAudioSha1(), AUDIO_LOAD_FIRST,
+          AUDIO_LOAD_LAST);
+      if (r.ok) {
+        packLoader = r.loader;
+        packLoaded = true;
+        packError = "";
+        return true;
+      }
+      packLoader = null;
+      packLoaded = false;
+      packError = r.error;
       return false;
     }
   }
@@ -1100,6 +1164,8 @@ public class Tools_Audio extends AndroidNonvisibleComponent
         return;
       }
       packProgress = 0;
+      packLoaded = false;
+      packLoader = null;
     }
     final String urlStr = "https://raw.githubusercontent.com/VB-7/"
         + "MiT-File_Manager/main/codec/audio-" + audioAbi() + ".zip";
@@ -1153,8 +1219,23 @@ public class Tools_Audio extends AndroidNonvisibleComponent
             AudioPackReady(false, "pack gagal disimpan");
             return;
           }
-          packProgress = 100;
-          AudioPackReady(true, "pack terpasang untuk " + audioAbi());
+          NativePack.Result ir = NativePack.install(context, "audio",
+              audioAbi(), dst, expectedAudioSha1(), AUDIO_LOAD_FIRST,
+              AUDIO_LOAD_LAST);
+          if (ir.ok) {
+            packLoader = ir.loader;
+            packLoaded = true;
+            packError = "";
+            packProgress = 100;
+            AudioPackReady(true, "pack terpasang untuk " + audioAbi());
+          } else {
+            packLoader = null;
+            packLoaded = false;
+            packError = ir.error;
+            packProgress = -1;
+            AudioPackReady(false,
+                "pack terunduh tapi gagal dipasang: " + ir.error);
+          }
         } catch (Exception e) {
           packProgress = -1;
           String m = e.getMessage();
@@ -1166,6 +1247,252 @@ public class Tools_Audio extends AndroidNonvisibleComponent
         }
       }
     }).start();
+  }
+
+  private File resolveAudioFile(String sa, int id) {
+    try {
+      if (sa.startsWith("file://")) {
+        File f = Shared.resolveRooted(sa);
+        if (f == null || !f.exists()) {
+          Shared.err(Tools_Audio.this, "Audio", id, "[FILE] file tidak ada: " + sa);
+          return null;
+        }
+        return f;
+      }
+      if (Shared.isAssetPath(sa)) {
+        File cache = context.getCacheDir();
+        if (!cache.exists()) {
+          cache.mkdirs();
+        }
+        File dst = new File(cache, "aud_" + id + "_"
+            + Shared.sanitize(Shared.fileNameOf(Shared.assetName(sa))));
+        InputStream in = context.getAssets().open(Shared.assetName(sa));
+        try {
+          FileOutputStream out = new FileOutputStream(dst);
+          try {
+            Shared.copyStream(in, out);
+          } finally {
+            try { out.close(); } catch (Exception e) { /* abaikan */ }
+          }
+        } finally {
+          try { in.close(); } catch (Exception e) { /* abaikan */ }
+        }
+        return dst.exists() ? dst : null;
+      }
+      File f = Shared.resolveRooted(sa);
+      if (f == null || !f.exists()) {
+        Shared.err(Tools_Audio.this, "Audio", id, "[FILE] file tidak ada: " + sa);
+        return null;
+      }
+      return f;
+    } catch (Exception e) {
+      String m = e.getMessage();
+      Shared.err(Tools_Audio.this, "Audio", id,
+          "[FILE] sumber tidak terbaca" + (m == null ? "" : ": " + m));
+      return null;
+    }
+  }
+
+  private void playExoticAudio(final int id, final File srcFile,
+      final String ext) {
+    synchronized (audioLock) {
+      transcodingIds.add(Integer.valueOf(id));
+    }
+    new Thread(new Runnable() {
+      public void run() {
+        final File wav = transcodeToWav(srcFile, id);
+        boolean cancelled;
+        synchronized (audioLock) {
+          cancelled = !transcodingIds.contains(Integer.valueOf(id));
+        }
+        if (cancelled) {
+          return;
+        }
+        if (wav == null) {
+          synchronized (audioLock) {
+            transcodingIds.remove(Integer.valueOf(id));
+          }
+          Shared.err(Tools_Audio.this, "Audio", id,
+              "[CODEC] transcode format ." + ext + " ke WAV gagal "
+                  + "(mesin pack ditolak / file rusak)");
+          stopInternal(id);
+          return;
+        }
+        form.runOnUiThread(new Runnable() {
+          public void run() {
+            synchronized (audioLock) {
+              transcodingIds.remove(Integer.valueOf(id));
+            }
+            startPlayerFromFile(id, wav);
+          }
+        });
+      }
+    }).start();
+  }
+
+  private File transcodeToWav(File src, int id) {
+    try {
+      ClassLoader loader = packLoader;
+      if (loader == null && !ensureAudioPackLoaded()) {
+        return null;
+      }
+      loader = packLoader;
+      if (loader == null) {
+        return null;
+      }
+      Class<?> ff = Class.forName("com.arthenica.ffmpegkit.FFmpegKit",
+          true, loader);
+      File outDir = new File(context.getCacheDir(), "transcoded");
+      if (!outDir.exists()) {
+        outDir.mkdirs();
+      }
+      String base = Shared.sanitize(Shared.fileNameOf(src.getAbsolutePath()));
+      int dot = base.lastIndexOf('.');
+      if (dot > 0) {
+        base = base.substring(0, dot);
+      }
+      File wav = new File(outDir, "aud_" + id + "_" + base + ".wav");
+      if (wav.exists()) {
+        wav.delete();
+      }
+      String[] argv = new String[] {"-y", "-i", src.getAbsolutePath(),
+          "-vn", "-acodec", "pcm_s16le", wav.getAbsolutePath()};
+      Object session = null;
+      try {
+        Method m = ff.getMethod("execute", String[].class);
+        session = m.invoke(null, (Object) argv);
+      } catch (Exception e1) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < argv.length; i = i + 1) {
+          if (i > 0) {
+            sb.append(' ');
+          }
+          if (argv[i].indexOf(' ') >= 0) {
+            sb.append('"').append(argv[i]).append('"');
+          } else {
+            sb.append(argv[i]);
+          }
+        }
+        Method m2 = ff.getMethod("execute", String.class);
+        session = m2.invoke(null, sb.toString());
+      }
+      if (session == null) {
+        return null;
+      }
+      boolean ok = false;
+      Object rc = null;
+      try {
+        rc = session.getClass().getMethod("getReturnCode").invoke(session);
+      } catch (Exception e) {
+        rc = null;
+      }
+      if (rc != null) {
+        try {
+          Object v = rc.getClass().getMethod("isSuccess").invoke(rc);
+          ok = Boolean.TRUE.equals(v);
+        } catch (Exception e) {
+          ok = "0".equals(String.valueOf(rc));
+        }
+      }
+      if (!ok) {
+        try {
+          Object st = session.getClass().getMethod("getState")
+              .invoke(session);
+          ok = "COMPLETED".equals(String.valueOf(st));
+        } catch (Exception e) {
+          // abaikan, hasil akhir ditentukan isi berkas WAV
+        }
+      }
+      if (!ok) {
+        return null;
+      }
+      return wav.exists() && wav.length() > 0 ? wav : null;
+    } catch (Exception e) {
+      android.util.Log.e("ToolsAudio", "transcode gagal", e);
+      return null;
+    }
+  }
+
+  private void startPlayerFromFile(final int id, File wav) {
+    final MediaPlayer mp = new MediaPlayer();
+    try {
+      mp.setDataSource(wav.getAbsolutePath());
+      synchronized (audioLock) {
+        players.put(Integer.valueOf(id), mp);
+        readies.put(Integer.valueOf(id), Boolean.FALSE);
+      }
+      mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+        public void onPrepared(MediaPlayer p) {
+          synchronized (audioLock) {
+            if (players.get(Integer.valueOf(id)) != p) {
+              return;
+            }
+            readies.put(Integer.valueOf(id), Boolean.TRUE);
+          }
+          lastTouchedId = id;
+          try {
+            p.setLooping(effLoop(id));
+            float v = effVolFloat(id);
+            p.setVolume(v, v);
+            applySpeed(id, p);
+          } catch (Exception e) {
+            android.util.Log.e("ToolsAudio", "atur prepared gagal", e);
+          }
+          int dur = 0;
+          try {
+            dur = p.getDuration();
+            p.start();
+          } catch (Exception e) {
+            android.util.Log.e("ToolsAudio", "start gagal", e);
+          }
+          if (dur < 0) {
+            dur = 0;
+          }
+          AudioStarted(id, dur);
+          updateTickState();
+        }
+      });
+      mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+        public void onCompletion(MediaPlayer p) {
+          synchronized (audioLock) {
+            if (players.get(Integer.valueOf(id)) != p) {
+              return;
+            }
+          }
+          if (effLoop(id)) {
+            try { p.start(); } catch (Exception e) {
+              android.util.Log.e("ToolsAudio", "loop ulang gagal", e);
+            }
+            return;
+          }
+          stopInternal(id);
+          AudioFinished(id);
+          updateTickState();
+        }
+      });
+      mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+        public boolean onError(MediaPlayer p, int what, int extra) {
+          synchronized (audioLock) {
+            if (players.get(Integer.valueOf(id)) != p) {
+              return true;
+            }
+          }
+          stopInternal(id);
+          Shared.err(Tools_Audio.this, "Audio", id,
+              "[CODEC] audio hasil transcode gagal diputar (what="
+                  + what + ", extra=" + extra + ")");
+          updateTickState();
+          return true;
+        }
+      });
+      mp.prepareAsync();
+    } catch (Exception e) {
+      try { mp.release(); } catch (Exception ignored) { /* abaikan */ }
+      String m = e.getMessage();
+      Shared.err(this, "Audio", id,
+          "[CODEC] audio hasil transcode gagal diputar"
+              + (m == null ? "" : ": " + m));
+    }
   }
 
   @SimpleFunction(description = "True bila pack native audio sudah terpasang "

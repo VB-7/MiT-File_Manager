@@ -22,31 +22,53 @@ jobs:
           curl -fsSL -o work/ffmpeg-kit.aar https://maven-central.storage-download.googleapis.com/maven2/com/arthenica/ffmpeg-kit-full-gpl/6.0-2.LTS/ffmpeg-kit-full-gpl-6.0-2.LTS.aar
           curl -fsSL -o work/junrar.jar https://repo1.maven.org/maven2/com/github/junrar/junrar/8.1.2/junrar-8.1.2.jar
           ls -l work
-      - name: Extract per-ABI libraries and zip packs
+      - name: Extract per-ABI libraries and engine classes
         run: |
           python3 - <<PYEOF
           import zipfile, os
-          def pack(aar, abi, out):
+          def show(aar, abi):
               zin = zipfile.ZipFile(aar)
               names = [n for n in zin.namelist() if n.startswith("jni/" + abi + "/") and n.endswith(".so")]
               print(abi, names)
+              zin.close()
+          for abi in ["arm64-v8a", "armeabi-v7a"]:
+              show("work/libvlc-all.aar", abi)
+              show("work/ffmpeg-kit.aar", abi)
+          for aar, out in [("work/libvlc-all.aar", "work/libvlc-classes.jar"), ("work/ffmpeg-kit.aar", "work/ffmpeg-classes.jar")]:
+              zin = zipfile.ZipFile(aar)
+              data = zin.read("classes.jar")
+              open(out, "wb").write(data)
+              print(out, len(data))
+              zin.close()
+          PYEOF
+          ls -l work/*classes.jar
+      - name: Fetch android.jar for D8
+        run: git clone --depth 1 https://github.com/mit-cml/extension-deps.git lib/appinventor
+      - name: Dex engine classes and zip packs
+        run: |
+          mkdir -p work/out work/out-vlc work/out-ff
+          java -cp tools/r8.jar com.android.tools.r8.D8 --output work/out --lib lib/appinventor/android.jar work/junrar.jar
+          java -cp tools/r8.jar com.android.tools.r8.D8 --output work/out-vlc --lib lib/appinventor/android.jar work/libvlc-classes.jar
+          java -cp tools/r8.jar com.android.tools.r8.D8 --output work/out-ff --lib lib/appinventor/android.jar work/ffmpeg-classes.jar
+          python3 - <<PYEOF
+          import zipfile, os
+          def pack(aar, abi, dexpath, out):
+              zin = zipfile.ZipFile(aar)
+              names = [n for n in zin.namelist() if n.startswith("jni/" + abi + "/") and n.endswith(".so")]
               zout = zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED)
               for n in names:
                   zout.writestr(os.path.basename(n), zin.read(n))
+              zout.write(dexpath, "classes.dex")
               zout.close()
               zin.close()
+              print(out, sorted(zipfile.ZipFile(out).namelist()))
           for abi in ["arm64-v8a", "armeabi-v7a"]:
-              pack("work/libvlc-all.aar", abi, "codec/video-" + abi + ".zip")
-              pack("work/ffmpeg-kit.aar", abi, "codec/audio-" + abi + ".zip")
+              pack("work/libvlc-all.aar", abi, "work/out-vlc/classes.dex", "codec/video-" + abi + ".zip")
+              pack("work/ffmpeg-kit.aar", abi, "work/out-ff/classes.dex", "codec/audio-" + abi + ".zip")
+          z = zipfile.ZipFile("codec/rar-runtime.zip", "w", zipfile.ZIP_DEFLATED)
+          z.write("work/out/classes.dex", "classes.dex")
+          z.close()
           PYEOF
-          ls -l codec
-      - name: Fetch android.jar for D8
-        run: git clone --depth 1 https://github.com/mit-cml/extension-deps.git lib/appinventor
-      - name: Dex junrar and zip rar pack
-        run: |
-          mkdir -p work/out
-          java -cp tools/r8.jar com.android.tools.r8.D8 --output work/out --lib lib/appinventor/android.jar work/junrar.jar
-          python3 -c "import zipfile; z=zipfile.ZipFile('codec/rar-runtime.zip','w',zipfile.ZIP_DEFLATED); z.write('work/out/classes.dex','classes.dex'); z.close()"
           ls -l codec && sha1sum codec/*.zip
       - name: Commit packs to codec/
         run: |
