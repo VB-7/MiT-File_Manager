@@ -601,7 +601,7 @@ public class Tools_Data extends AndroidNonvisibleComponent {
   @SimpleFunction(description = "SET: Memulai transaksi pada database "
       + "UniqueId. Begin kedua tanpa commit/rollback di antaranya = "
       + "ErrorOccurred.")
-  public void BeginTransaction(int uniqueId) {
+  public void BeginTransaction(final int uniqueId) {
     final Holder h = holderOf(uniqueId);
     if (h == null) {
       Shared.err(this, OP, uniqueId, "database tidak terdaftar");
@@ -637,7 +637,7 @@ public class Tools_Data extends AndroidNonvisibleComponent {
 
   @SimpleFunction(description = "SET: Mengesahkan transaksi UniqueId. "
       + "Tanpa transaksi aktif = ErrorOccurred.")
-  public void CommitTransaction(int uniqueId) {
+  public void CommitTransaction(final int uniqueId) {
     final Holder h = holderOf(uniqueId);
     if (h == null) {
       Shared.err(this, OP, uniqueId, "database tidak terdaftar");
@@ -675,7 +675,7 @@ public class Tools_Data extends AndroidNonvisibleComponent {
   @SimpleFunction(description = "SET: Membatalkan transaksi UniqueId "
       + "(semua perubahan sejak Begin dibuang). Tanpa transaksi "
       + "aktif = ErrorOccurred.")
-  public void RollbackTransaction(int uniqueId) {
+  public void RollbackTransaction(final int uniqueId) {
     final Holder h = holderOf(uniqueId);
     if (h == null) {
       Shared.err(this, OP, uniqueId, "database tidak terdaftar");
