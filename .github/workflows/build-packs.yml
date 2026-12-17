@@ -1,0 +1,57 @@
+name: Build codec packs (Fase B)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  packs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "11"
+      - name: Download upstream artifacts
+        run: |
+          mkdir -p work codec
+          curl -fsSL -o work/libvlc-all.aar https://repo1.maven.org/maven2/org/videolan/android/libvlc-all/3.2.6/libvlc-all-3.2.6.aar
+          curl -fsSL -o work/ffmpeg-kit.aar https://maven-central.storage-download.googleapis.com/maven2/com/arthenica/ffmpeg-kit-full-gpl/6.0-2.LTS/ffmpeg-kit-full-gpl-6.0-2.LTS.aar
+          curl -fsSL -o work/junrar.jar https://repo1.maven.org/maven2/com/github/junrar/junrar/8.1.2/junrar-8.1.2.jar
+          ls -l work
+      - name: Extract per-ABI libraries and zip packs
+        run: |
+          python3 - <<PYEOF
+          import zipfile, os
+          def pack(aar, abi, out):
+              zin = zipfile.ZipFile(aar)
+              names = [n for n in zin.namelist() if n.startswith("jni/" + abi + "/") and n.endswith(".so")]
+              print(abi, names)
+              zout = zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED)
+              for n in names:
+                  zout.writestr(os.path.basename(n), zin.read(n))
+              zout.close()
+              zin.close()
+          for abi in ["arm64-v8a", "armeabi-v7a"]:
+              pack("work/libvlc-all.aar", abi, "codec/video-" + abi + ".zip")
+              pack("work/ffmpeg-kit.aar", abi, "codec/audio-" + abi + ".zip")
+          PYEOF
+          ls -l codec
+      - name: Fetch android.jar for D8
+        run: git clone --depth 1 https://github.com/mit-cml/extension-deps.git lib/appinventor
+      - name: Dex junrar and zip rar pack
+        run: |
+          java -cp tools/r8.jar com.android.tools.r8.D8 --output work/classes.dex --lib lib/appinventor/android.jar work/junrar.jar
+          python3 -c "import zipfile; z=zipfile.ZipFile('codec/rar-runtime.zip','w',zipfile.ZIP_DEFLATED); z.write('work/classes.dex','classes.dex'); z.close()"
+          ls -l codec && sha1sum codec/*.zip
+      - name: Commit packs to codec/
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add codec/audio-arm64-v8a.zip codec/audio-armeabi-v7a.zip codec/video-arm64-v8a.zip codec/video-armeabi-v7a.zip codec/rar-runtime.zip
+          if git diff --cached --quiet; then echo "no changes"; exit 0; fi
+          git commit -m "Fase B: pack codec (audio/video per ABI + rar-runtime classes.dex)"
+          git push origin HEAD:main
