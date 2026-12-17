@@ -160,7 +160,7 @@
   <target name="dexExtension" depends="">
     <basename property="extensionType" file="${extension}" suffix=".jar"/>
     <!-- V2 Fase A (2026-12-17): D8 dari tools/r8.jar menggantikan dx.jar.
-         Input/output sama persis dengan langkah dx lama. --lib menunjuk
+         Input/output sama persis dengan langkah dx lama. Argumen lib menunjuk
          android.jar template yang terverifikasi ada (submodule
          extension-deps: lib/appinventor/android.jar). -->
     <java classname="com.android.tools.r8.D8"
