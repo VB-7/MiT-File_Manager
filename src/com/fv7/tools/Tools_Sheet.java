@@ -21,6 +21,7 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import com.google.appinventor.components.annotations.DesignerComponent;
+import com.google.appinventor.components.annotations.Options;
 import com.google.appinventor.components.annotations.PropertyCategory;
 import com.google.appinventor.components.annotations.SimpleEvent;
 import com.google.appinventor.components.annotations.SimpleFunction;
@@ -38,6 +39,10 @@ import com.google.appinventor.components.runtime.ComponentContainer;
 import com.google.appinventor.components.runtime.EventDispatcher;
 import com.google.appinventor.components.runtime.OnDestroyListener;
 import com.google.appinventor.components.runtime.PermissionResultHandler;
+import com.fv7.tools.helpers.NotificationImportance;
+import com.fv7.tools.helpers.NotificationStyle;
+import com.fv7.tools.helpers.SheetAnimation;
+import com.fv7.tools.helpers.SheetGravity;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -52,16 +57,16 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 @DesignerComponent(
-    version = 1,
+    version = 2,
     description = "Tools_Sheet V2: tiga keluarga dalam satu " +
         "komponen. (1) Custom sheet: pengguna membuat container " +
         "lebih dulu (mis. Tools_Layout beserta isinya), lalu " +
         "mendaftarkannya dengan RegisterSheet dan mengaturnya " +
         "dengan SetSheetStyle; sheet mengambil container jadi itu " +
         "dan menampilkannya apa adanya dalam dialog. Gravity dan " +
-        "AnimationType memakai helper tetap khusus soketnya " +
-        "(GravityBottom dan kawan; SlideFromBottomAnimation dan " +
-        "kawan; bawaan slide_from_bottom), atau teks yang sama bila " +
+        "AnimationType memakai helper merah @Options yang sudah " +
+        "nempel di soketnya (SheetGravity; SheetAnimation; " +
+        "bawaan slide_from_bottom), atau teks yang sama bila " +
         "diketik langsung. Width/Height: -1 match parent, -2 wrap " +
         "content. (2) Notifikasi NotificationCenter proper API " +
         "26+: ChannelId adalah String; ShowNotification pada " +
@@ -219,31 +224,37 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "CALL: Mendaftarkan container " +
       "yang sudah dibuat pengguna sebagai sheet UniqueId dengan " +
-      "gaya bawaan (gravity bottom, lebar match parent, tinggi " +
-      "wrap, peredupan 60%, animasi slide_from_bottom 300ms, dapat " +
+      "gaya bawaan (gravity center, lebar match parent, tinggi " +
+      "match parent, peredupan 90%, animasi slide_from_bottom 300ms, " +
+      "dapat " +
       "dibatalkan, geser-untuk-tutup aktif). Container diambil apa " +
       "adanya — sheet tidak membuat atau menyusun isi apa pun, ia " +
       "menampilkan container itu sendiri. UniqueId yang sudah " +
       "terdaftar ditolak.")
-  public void RegisterSheet(final int id, final AndroidViewComponent content) {
-    doRegister(id, content, 80, -1, -2, 60, "slide_bottom", 300, true, true);
+  public void RegisterSheet(final int id, final AndroidViewComponent container) {
+    doRegister(id, container, 17, -1, -1, 90, "slide_bottom", 300, true, true);
   }
 
   @SimpleFunction(description = "SET: Mengatur gaya sheet UniqueId. " +
-      "Gravity diisi helper tetap bottom/top/left/right/center " +
-      "(GravityBottom dan kawan, nempel setelah blok ini), atau " +
-      "teks yang sama bila diketik langsung; nilai lain = " +
-      "ErrorOccurred. WidthPx/HeightPx: px, atau -1 = match " +
-      "parent, -2 = wrap content. DimPercent: peredupan latar " +
-      "0-100. AnimationType diisi helper tetap slide_from_bottom/" +
-      "slide_from_top/slide_from_left/slide_from_right/none " +
-      "(SlideFromBottomAnimation dan kawan), atau teks yang sama; " +
-      "nilai lain = ErrorOccurred. AnimationDurationMs <= 0 = " +
-      "300 (bawaan). Cancelable=false = tombol kembali dan " +
-      "ketukan luar tidak menutup. SwipeToDismiss=true = geser " +
-      "menutup sheet.")
-  public void SetSheetStyle(final int uniqueId, String gravity,
-      long widthPx, long heightPx, long dimPercent, String animationType,
+      "Soket Gravity sudah terisi helper merah SheetGravity yang " +
+      "nempel di soket ini (bottom/top/left/right/center); teks " +
+      "yang sama tetap diterima bila diketik langsung; nilai lain " +
+      "= ErrorOccurred. WidthPx/HeightPx: px, atau -1 = match " +
+      "parent, -2 = wrap content. Dim: peredupan latar 0.0-1.0 " +
+      "dalam langkah 0.1 (0.1 = redup 10%, 0.9 = 90%); nilai di " +
+      "luar rentang dipotong ke batas terdekat. Soket " +
+      "AnimationType sudah terisi helper merah " +
+      "SheetAnimation yang nempel di soket ini " +
+      "(slide_from_bottom/slide_from_top/slide_from_left/" +
+      "slide_from_right/none); teks yang sama tetap diterima bila " +
+      "diketik langsung; nilai lain = ErrorOccurred. " +
+      "AnimationDurationMs <= 0 = 300 (bawaan). Cancelable=false " +
+      "= tombol kembali dan ketukan luar tidak menutup. " +
+      "SwipeToDismiss=true = geser menutup sheet.")
+  public void SetSheetStyle(final int uniqueId,
+      @Options(SheetGravity.class) String gravity,
+      long widthPx, long heightPx, double dim,
+      @Options(SheetAnimation.class) String animationType,
       long animationDurationMs, final boolean cancelable,
       final boolean swipeToDismiss) {
     final Sheet s = need(uniqueId, "SetSheetStyle");
@@ -271,7 +282,7 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
     s.swipe = swipeToDismiss;
     s.widthPx = widthPx;
     s.heightPx = heightPx;
-    s.dimPercent = (int) Math.max(0, Math.min(100, dimPercent));
+    s.dimPercent = (int) Math.round(Math.max(0.0, Math.min(1.0, dim)) * 100.0);
     s.cancelable = cancelable;
     applyWindowStyle(s);
   }
@@ -849,15 +860,15 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
   // ================= NOTIFIKASI =================
 
   @SimpleFunction(description = "CALL: Membuat channel notifikasi " +
-      "ChannelId (persisten di sistem). Soket Importance diisi " +
-      "helper tetap none/min/low/default/high yang nempel setelah " +
-      "blok ini (NotificationImportanceNone dan kawan), atau teks " +
-      "yang sama bila diketik langsung; nilai lain = " +
+      "ChannelId (persisten di sistem). Soket Importance sudah " +
+      "terisi helper merah NotificationImportance yang nempel di " +
+      "soket ini (none/min/low/default/high); teks yang sama tetap " +
+      "diterima bila diketik langsung; nilai lain = " +
       "ErrorOccurred. Channel yang sudah ada: hanya Name yang " +
       "diperbarui (importance adalah ketetapan platform setelah " +
       "pembuatan dan tidak dapat diubah dari blok ini).")
   public void CreateNotificationChannel(String channelId, String name,
-      String importance) {
+      @Options(NotificationImportance.class) String importance) {
     if (channelId == null || channelId.length() == 0) {
       Shared.err(this, "Notification", 0,
           "CreateNotificationChannel: ChannelId kosong");
@@ -917,43 +928,10 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
     return null;
   }
 
-  @SimpleProperty(description = "Helper tetap khusus soket " +
-      "Importance pada CreateNotificationChannel: nilai " +
-      "\"none\" (notifikasi channel ini tidak pernah tampil).",
-      category = PropertyCategory.BEHAVIOR)
-  public String NotificationImportanceNone() {
-    return "none";
-  }
 
-  @SimpleProperty(description = "Helper tetap khusus soket " +
-      "Importance pada CreateNotificationChannel: nilai \"min\".",
-      category = PropertyCategory.BEHAVIOR)
-  public String NotificationImportanceMin() {
-    return "min";
-  }
 
-  @SimpleProperty(description = "Helper tetap khusus soket " +
-      "Importance pada CreateNotificationChannel: nilai \"low\".",
-      category = PropertyCategory.BEHAVIOR)
-  public String NotificationImportanceLow() {
-    return "low";
-  }
 
-  @SimpleProperty(description = "Helper tetap khusus soket " +
-      "Importance pada CreateNotificationChannel: nilai " +
-      "\"default\" (bawaan).",
-      category = PropertyCategory.BEHAVIOR)
-  public String NotificationImportanceDefault() {
-    return "default";
-  }
 
-  @SimpleProperty(description = "Helper tetap khusus soket " +
-      "Importance pada CreateNotificationChannel: nilai " +
-      "\"high\" (dapat heads-up).",
-      category = PropertyCategory.BEHAVIOR)
-  public String NotificationImportanceHigh() {
-    return "high";
-  }
 
   @SimpleFunction(description = "SET: Menghapus channel ChannelId " +
       "dan semua notifikasinya dari sistem.")
@@ -1013,18 +991,20 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "SET: Gaya pesan notifikasi " +
-      "UniqueId. Soket Style diisi helper tetap normal/big_text/" +
-      "big_picture (NotificationStyleNormal dan kawan), atau teks " +
-      "yang sama bila diketik langsung; nilai lain = " +
-      "ErrorOccurred. big_text memakai teks panjang BigText " +
+      "UniqueId. Soket Style sudah terisi helper merah " +
+      "NotificationStyle yang nempel di soket ini (normal/" +
+      "big_text/big_picture); teks yang sama tetap diterima bila " +
+      "diketik langsung; nilai lain = ErrorOccurred. big_text " +
+      "memakai teks panjang BigText " +
       "menggantikan Content saat diperluas, big_picture memakai " +
       "gambar besar ImageSource (sumber universal seperti " +
       "Tools_Image). Berlaku mulai penayangan berikutnya; bila " +
       "notifikasi UniqueId sedang tampil, ia ditayangkan ulang " +
       "seketika dengan gaya baru. Gaya yang tak dipakai " +
       "mengabaikan isi soketnya.")
-  public void SetNotificationStyle(int uniqueId, String style,
-      String bigText, String imageSource) {
+  public void SetNotificationStyle(int uniqueId,
+      @Options(NotificationStyle.class) String style, String bigText,
+      String imageSource) {
     if (uniqueId < 1) {
       Shared.err(this, "Notification", uniqueId,
           "id harus >= 1 (pakai CreateUniqueId dari Tools_Base)");
@@ -1050,26 +1030,8 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "Helper tetap khusus soket Style " +
-      "pada SetNotificationStyle: nilai \"normal\" (bawaan).",
-      category = PropertyCategory.BEHAVIOR)
-  public String NotificationStyleNormal() {
-    return "normal";
-  }
 
-  @SimpleProperty(description = "Helper tetap khusus soket Style " +
-      "pada SetNotificationStyle: nilai \"big_text\".",
-      category = PropertyCategory.BEHAVIOR)
-  public String NotificationStyleBigText() {
-    return "big_text";
-  }
 
-  @SimpleProperty(description = "Helper tetap khusus soket Style " +
-      "pada SetNotificationStyle: nilai \"big_picture\".",
-      category = PropertyCategory.BEHAVIOR)
-  public String NotificationStyleBigPicture() {
-    return "big_picture";
-  }
 
   @SimpleFunction(description = "SET: Memasang sampai 2 tombol aksi " +
       "(maksimum V2) pada notifikasi UniqueId — tombol bersifat " +
@@ -1569,80 +1531,15 @@ public class Tools_Sheet extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "Helper tetap khusus soket Gravity " +
-      "pada SetSheetStyle: nilai \"bottom\" (bawaan).",
-      category = PropertyCategory.BEHAVIOR)
-  public String GravityBottom() {
-    return "bottom";
-  }
 
-  @SimpleProperty(description = "Helper tetap khusus soket Gravity " +
-      "pada SetSheetStyle: nilai \"top\".",
-      category = PropertyCategory.BEHAVIOR)
-  public String GravityTop() {
-    return "top";
-  }
 
-  @SimpleProperty(description = "Helper tetap khusus soket Gravity " +
-      "pada SetSheetStyle: nilai \"left\".",
-      category = PropertyCategory.BEHAVIOR)
-  public String GravityLeft() {
-    return "left";
-  }
 
-  @SimpleProperty(description = "Helper tetap khusus soket Gravity " +
-      "pada SetSheetStyle: nilai \"right\".",
-      category = PropertyCategory.BEHAVIOR)
-  public String GravityRight() {
-    return "right";
-  }
 
-  @SimpleProperty(description = "Helper tetap khusus soket Gravity " +
-      "pada SetSheetStyle: nilai \"center\".",
-      category = PropertyCategory.BEHAVIOR)
-  public String GravityCenter() {
-    return "center";
-  }
 
-  @SimpleProperty(description = "Helper tetap khusus soket " +
-      "AnimationType pada SetSheetStyle: nilai " +
-      "\"slide_from_bottom\" (bawaan).",
-      category = PropertyCategory.BEHAVIOR)
-  public String SlideFromBottomAnimation() {
-    return "slide_from_bottom";
-  }
 
-  @SimpleProperty(description = "Helper tetap khusus soket " +
-      "AnimationType pada SetSheetStyle: nilai " +
-      "\"slide_from_top\".",
-      category = PropertyCategory.BEHAVIOR)
-  public String SlideFromTopAnimation() {
-    return "slide_from_top";
-  }
 
-  @SimpleProperty(description = "Helper tetap khusus soket " +
-      "AnimationType pada SetSheetStyle: nilai " +
-      "\"slide_from_left\".",
-      category = PropertyCategory.BEHAVIOR)
-  public String SlideFromLeftAnimation() {
-    return "slide_from_left";
-  }
 
-  @SimpleProperty(description = "Helper tetap khusus soket " +
-      "AnimationType pada SetSheetStyle: nilai " +
-      "\"slide_from_right\".",
-      category = PropertyCategory.BEHAVIOR)
-  public String SlideFromRightAnimation() {
-    return "slide_from_right";
-  }
 
-  @SimpleProperty(description = "Helper tetap khusus soket " +
-      "AnimationType pada SetSheetStyle: nilai \"none\" " +
-      "(tampil/tutup tanpa animasi).",
-      category = PropertyCategory.BEHAVIOR)
-  public String NoAnimation() {
-    return "none";
-  }
 
   // ================= ID =================
 

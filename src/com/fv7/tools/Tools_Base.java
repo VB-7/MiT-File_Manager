@@ -21,6 +21,7 @@ import com.google.appinventor.components.runtime.util.JsonUtil;
 
 import com.fv7.tools.helpers.SizeUnit;
 import com.fv7.tools.helpers.TimeUnit;
+import com.fv7.tools.helpers.TimeFormat;
 
 import java.net.URLDecoder;
 import java.net.URLEncoder;
@@ -29,7 +30,7 @@ import java.util.HashSet;
 import java.util.List;
 
 @DesignerComponent(
-    version = 1,
+    version = 2,
     description = "Tools_Base V2 (lembaran baru, semua tool mulai versi 1): fondasi "
         + "semua Tools - id acak murni (CreateUniqueId/CreateSuggestedUniqueId), "
         + "util Tag untuk id komponen luar (RegisterUniqueTagId, GetUniqueTagId, "
@@ -484,10 +485,13 @@ public class Tools_Base extends AndroidNonvisibleComponent {
 
   // ================= FORMAT =================
 
-  @SimpleFunction(description = "Ubah milidetik (Number/teks angka) jadi teks waktu sesuai Format: "
+  @SimpleFunction(description = "Ubah milidetik (Number/teks angka) jadi teks waktu sesuai Format. "
+      + "Soket Format sudah terisi helper merah TimeFormat yang nempel di soket ini: "
       + "Jam:Menit:Detik (h:mm:ss), Menit:Detik (total menit:ss), Jam:Menit (h:mm), "
-      + "Jam, Menit, Detik (angka total). Format tak dikenal memakai Menit:Detik.")
-  public String GetFormattedTime(Object millis, String format) {
+      + "Jam, Menit, Detik (angka total); teks yang sama tetap diterima bila diketik "
+      + "langsung. Format tak dikenal memakai Menit:Detik.")
+  public String GetFormattedTime(Object millis,
+      @Options(TimeFormat.class) String format) {
     long ms = 0;
     try {
       if (millis instanceof Number) {
@@ -605,13 +609,26 @@ public class Tools_Base extends AndroidNonvisibleComponent {
 
   @SimpleFunction(description = "Versi paket Tools (sama untuk semua Tools_* dalam satu .aix: wajib SAMA semua per rilis; beda = bug kemasan).")
   public int GetToolsVersion() {
-    return 2;
+    return 3;
   }
 
   @SimpleFunction(description = "BACA: catatan update paket Tools (dibaca lewat blok, "
       + "karena panel info extension tidak bisa diubah manual).")
   public String GetWhatsNew() {
-    return "V41 (paket V2 ke-2): Tools_Audio dan Tools_Video kini BENAR-BENAR "
+    return "V42 (paket V2 ke-3, 2026-12-18): BREAKING - semua pilihan tetap kini helper merah "
+        + "@Options yang sudah nempel di soket induknya di SEMUA tools; 63 blok helper "
+        + "properti lama dihapus (Tools_Style Orientation*/Shape*/Visibility*/"
+        + "Typeface*/SlideInFrom*; Tools_Sheet Gravity*/SlideFrom*Animation/"
+        + "NoAnimation/NotificationImportance*/NotificationStyle*; Tools_Chart "
+        + "ChartLine/ChartBar/ChartPie; Tools_File TypeImage..TypeUnknown; "
+        + "Tools_Webview OrientationAuto/OrientationPortrait/OrientationLandscape/"
+        + "TypeHost/TypeRule/TypeCosmetic/TypeWhitelist/TypeAuto). Proyek yang "
+        + "memakainya: isi ulang soket induk dari dropdown @Options (token sama) "
+        + "atau ketik teks token yang sama seperti dulu. Dim pada SetSheetStyle "
+        + "kini desimal 0.0-1.0 langkah 0.1 (dulu persen bulat 0-100; contoh lama "
+        + "60 sekarang ditulis 0.6). Setter properti BlockAds diganti blok ungu "
+        + "SetAdBlockMode (true = mode AdBlock aktif); properti baca BlockAds tetap. "
+        + "V41 (paket V2 ke-2): Tools_Audio dan Tools_Video kini BENAR-BENAR "
         + "memasang pack codec (verifikasi SHA-1, ekstrak .so + classes.dex, "
         + "muat library urut dependency, engine FFmpegKit/LibVLC) - format "
         + "eksotik audio ditranscode ke WAV, video eksotik diputar LibVLC. "

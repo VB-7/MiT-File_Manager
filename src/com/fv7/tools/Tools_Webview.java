@@ -76,6 +76,7 @@ import com.fv7.tools.helpers.AdBlockProviderHost;
 import com.fv7.tools.helpers.AdBlockProviderRule;
 import com.fv7.tools.helpers.AdBlockProviderWhite;
 import com.fv7.tools.helpers.AdBlockType;
+import com.fv7.tools.helpers.WebViewOrientation;
 import com.fv7.tools.helpers.ScriptletName;
 import com.fv7.tools.helpers.AdBlockUpdateMode;
 
@@ -89,12 +90,13 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 1,
+    version = 2,
     description = "Tools_Webview V2: banyak webview ber-ID di dalam layout "
         + "(CreateWebView -> UseWebView -> tampil -> GoToUrl), kontrol "
         + "navigasi/JS/cookies, dialog JS, izin web, unduhan, shortcut, find, "
         + "deep-link, header khusus, fullscreen video, dan AdBlock bawaan "
-        + "otomatis (BlockAds: unduh/simpan privat/update otomatis, klasifikasi "
+        + "otomatis (mode AdBlock via SetAdBlockMode: unduh/simpan privat/"
+        + "update otomatis, klasifikasi "
         + "per item). Blok tanpa ID berlaku pada CURRENT (webview terakhir yang "
         + "dipakai via UseWebView). Konvensi: Is = cek boolean; Call = async + "
         + "hasil lewat event; Set = langsung; Get = nilai balik sinkron. "
@@ -2434,9 +2436,9 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     return webviewOrientation;
   }
 
-  @SimpleProperty(description = "SET: Kunci orientasi webview secara global (bukan per ID). Isi dengan helper OrientationAuto/OrientationPortrait/OrientationLandscape atau teks yang sama; nilai lain = ErrorOccurred.",
+  @SimpleProperty(description = "SET: Kunci orientasi webview secara global (bukan per ID). Soket Orientation sudah terisi helper merah WebViewOrientation yang nempel di soket ini; teks yang sama (auto/portrait/landscape) tetap diterima bila diketik langsung; nilai lain = ErrorOccurred.",
       category = PropertyCategory.BEHAVIOR)
-  public void Orientation(String orientation) {
+  public void Orientation(@Options(WebViewOrientation.class) String orientation) {
     String o = orientation == null ? ""
         : orientation.trim().toLowerCase(java.util.Locale.US);
     if (!"auto".equals(o) && !"portrait".equals(o) && !"landscape".equals(o)) {
@@ -2452,23 +2454,8 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "Nilai soket Orientation: auto (lepas kunci, mengikuti sistem/sensor).",
-      category = PropertyCategory.BEHAVIOR)
-  public String OrientationAuto() {
-    return "auto";
-  }
 
-  @SimpleProperty(description = "Nilai soket Orientation: portrait (paksa potret).",
-      category = PropertyCategory.BEHAVIOR)
-  public String OrientationPortrait() {
-    return "portrait";
-  }
 
-  @SimpleProperty(description = "Nilai soket Orientation: landscape (paksa miring).",
-      category = PropertyCategory.BEHAVIOR)
-  public String OrientationLandscape() {
-    return "landscape";
-  }
 
 
   // ================= AdBlock (mesin gabung: 1x set, semua id otomatis) =================
@@ -2596,12 +2583,15 @@ public class Tools_Webview extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "CALL: Daftarkan satu aturan manual "
-      + "langsung ke ember sesuai Type (Host/Rule/Cosmetic/"
-      + "Whitelist/Auto). Auto = ember dideteksi dari bentuk isi. "
-      + "Isi Add satu baris; Type tak dikenal lewat ErrorOccurred, "
-      + "baris kosong/tak sah diam. Tahan restart & refresh. Tanpa "
-      + "feedback bila berhasil.")
-  public void AddManualAdBlock(String type, String add) {
+      + "langsung ke ember sesuai Type. Soket Type sudah terisi "
+      + "helper merah AdBlockType yang nempel di soket ini "
+      + "(Host/Rule/Cosmetic/Whitelist/Auto); teks yang sama tetap "
+      + "diterima bila diketik langsung. Auto = ember dideteksi "
+      + "dari bentuk isi. Isi Add satu baris; Type tak dikenal "
+      + "lewat ErrorOccurred, baris kosong/tak sah diam. Tahan "
+      + "restart & refresh. Tanpa feedback bila berhasil.")
+  public void AddManualAdBlock(
+      @Options(AdBlockType.class) String type, String add) {
     String tp = Tools_AdBlock.normType(type == null ? "" : type);
     String rt = type == null ? ""
         : type.trim().toLowerCase(java.util.Locale.US);
@@ -2620,40 +2610,10 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "Nilai soket Type AddManualAdBlock: Host "
-      + "(domain/hosts).",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypeHost() {
-    return "Host";
-  }
 
-  @SimpleProperty(description = "Nilai soket Type AddManualAdBlock: Rule "
-      + "(aturan jaringan ABP).",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypeRule() {
-    return "Rule";
-  }
 
-  @SimpleProperty(description = "Nilai soket Type AddManualAdBlock: "
-      + "Cosmetic (selector ##).",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypeCosmetic() {
-    return "Cosmetic";
-  }
 
-  @SimpleProperty(description = "Nilai soket Type AddManualAdBlock: "
-      + "Whitelist (exception @@).",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypeWhitelist() {
-    return "Whitelist";
-  }
 
-  @SimpleProperty(description = "Nilai soket Type AddManualAdBlock: "
-      + "Auto (ember dideteksi dari bentuk isi).",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypeAuto() {
-    return "Auto";
-  }
 
   public int WebView() {
     return curId();
@@ -4163,21 +4123,21 @@ public class Tools_Webview extends AndroidNonvisibleComponent
     }
   }
 
-  @SimpleProperty(description = "True bila gerbang AdBlock global nyala.",
+  @SimpleProperty(description = "True bila mode AdBlock bawaan Tools_Webview sedang aktif (diatur lewat SetAdBlockMode).",
       category = PropertyCategory.BEHAVIOR)
   public boolean BlockAds() {
     return Tools_AdBlock.isEnabled();
   }
 
-  @SimpleProperty(description = "SET: nyala/mati gerbang AdBlock global "
-      + "(AND dengan SetWebViewAdBlock per-id). CUKUP nyalakan ini, pasang "
-      + "di bawah CreateWebview: data kosong = OTOMATIS unduh semua "
-      + "penyedia (semua tipe, interval Auto) di background. Semua webview "
-      + "langsung terlindungi; event Got*/AdBlockUpdated opsional, tak "
-      + "wajib dipasang.",
-      category = PropertyCategory.BEHAVIOR)
-  public void BlockAds(boolean block) {
-    Tools_AdBlock.setEnabled(block);
+  @SimpleFunction(description = "SET: Mengaktifkan (true) atau menonaktifkan "
+      + "(false) mode AdBlock bawaan Tools_Webview — gerbang global, AND "
+      + "dengan SetWebViewAdBlock per-id. CUKUP aktifkan ini, pasang di "
+      + "bawah CreateWebview: data kosong = OTOMATIS unduh semua penyedia "
+      + "(semua tipe, interval Auto) di background. Semua webview langsung "
+      + "terlindungi; event Got*/AdBlockUpdated opsional, tak wajib "
+      + "dipasang. Bacanya lewat properti BlockAds.")
+  public void SetAdBlockMode(boolean enabled) {
+    Tools_AdBlock.setEnabled(enabled);
   }
 
   @SimpleProperty(description = "True bila CURRENT tidak boleh load dari "

@@ -10,6 +10,7 @@ import android.view.View;
 import android.view.ViewGroup;
 
 import com.google.appinventor.components.annotations.DesignerComponent;
+import com.google.appinventor.components.annotations.Options;
 import com.google.appinventor.components.annotations.PropertyCategory;
 import com.google.appinventor.components.annotations.SimpleEvent;
 import com.google.appinventor.components.annotations.SimpleFunction;
@@ -20,13 +21,14 @@ import com.google.appinventor.components.runtime.AndroidNonvisibleComponent;
 import com.google.appinventor.components.runtime.AndroidViewComponent;
 import com.google.appinventor.components.runtime.ComponentContainer;
 import com.google.appinventor.components.runtime.util.YailList;
+import com.fv7.tools.helpers.ChartType;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 
 @DesignerComponent(
-    version = 1,
+    version = 2,
     description = "Tools_Chart V2: grafik yang digambar sendiri di " +
         "atas Canvas Android (nol dependensi) dalam tiga jenis: line " +
         "(garis), bar (batang), dan pie (lingkaran bagian). Data " +
@@ -567,13 +569,14 @@ public class Tools_Chart extends AndroidNonvisibleComponent {
 
   @SimpleFunction(description = "CALL: Membuat grafik kosong di " +
       "dalam Container seluas Height x Width (-1 = match parent, " +
-      "-2 = wrap content). Soket ChartType diisi helper tetap " +
-      "line/bar/pie yang nempel setelah blok ini (ChartLine, " +
-      "ChartBar, ChartPie), atau teks yang sama bila diketik " +
-      "langsung; nilai lain = ErrorOccurred. Container bukan " +
-      "ViewGroup = ErrorOccurred dan UniqueId tidak terdaftar.")
+      "-2 = wrap content). Soket ChartType sudah terisi helper " +
+      "merah ChartType yang nempel di soket ini (line/bar/pie); " +
+      "teks yang sama tetap diterima bila diketik langsung; " +
+      "nilai lain = ErrorOccurred. Container bukan ViewGroup " +
+      "= ErrorOccurred dan UniqueId tidak terdaftar.")
   public void CreateChart(int uniqueId, AndroidViewComponent container,
-      long height, long width, String chartType) {
+      long height, long width,
+      @Options(ChartType.class) String chartType) {
     if (uniqueId < 1) {
       Shared.err(this, OP, uniqueId,
           "id harus >= 1 (pakai CreateUniqueId dari Tools_Base)");
@@ -626,26 +629,8 @@ public class Tools_Chart extends AndroidNonvisibleComponent {
     }
   }
 
-  @SimpleProperty(description = "Helper tetap khusus soket " +
-      "ChartType pada CreateChart: nilai \"line\".",
-      category = PropertyCategory.BEHAVIOR)
-  public String ChartLine() {
-    return "line";
-  }
 
-  @SimpleProperty(description = "Helper tetap khusus soket " +
-      "ChartType pada CreateChart: nilai \"bar\".",
-      category = PropertyCategory.BEHAVIOR)
-  public String ChartBar() {
-    return "bar";
-  }
 
-  @SimpleProperty(description = "Helper tetap khusus soket " +
-      "ChartType pada CreateChart: nilai \"pie\".",
-      category = PropertyCategory.BEHAVIOR)
-  public String ChartPie() {
-    return "pie";
-  }
 
   @SimpleFunction(description = "GET: Semua ID chart yang terdaftar.")
   public List<Integer> GetListChartIds() {

@@ -24,6 +24,7 @@ import android.view.animation.TranslateAnimation;
 import android.widget.TextView;
 
 import com.google.appinventor.components.annotations.DesignerComponent;
+import com.google.appinventor.components.annotations.Options;
 import com.google.appinventor.components.annotations.PropertyCategory;
 import com.google.appinventor.components.annotations.SimpleEvent;
 import com.google.appinventor.components.annotations.SimpleFunction;
@@ -36,6 +37,11 @@ import com.google.appinventor.components.runtime.AndroidViewComponent;
 import com.google.appinventor.components.runtime.ComponentContainer;
 import com.google.appinventor.components.runtime.util.AsynchUtil;
 import com.google.appinventor.components.runtime.util.YailList;
+import com.fv7.tools.helpers.BackgroundShape;
+import com.fv7.tools.helpers.ComponentVisibility;
+import com.fv7.tools.helpers.GradientOrientation;
+import com.fv7.tools.helpers.SlideDirection;
+import com.fv7.tools.helpers.TextTypeface;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -48,7 +54,7 @@ import java.util.List;
 import java.util.WeakHashMap;
 
 @DesignerComponent(
-    version = 1,
+    version = 2,
     description = "Tools_Style V2: gaya universal lintas komponen. Setiap "
         + "blok gaya menerima Target (komponen apa pun yang terlihat) "
         + "sebagai soket pertama, jadi satu blok berlaku untuk semua "
@@ -58,7 +64,7 @@ import java.util.WeakHashMap;
         + "untuk properti bernilai tunggal; setter yang tidak berlaku "
         + "pada jenis Target memicu ErrorOccurred, getter yang tidak "
         + "berlaku mengembalikan nilai netral. Pilihan tetap memakai "
-        + "helper bertoken teks yang menempel setelah blok induknya "
+        + "helper merah @Options yang sudah nempel di soket induknya "
         + "(Orientation/Shape/Visibility/Typeface/Direction) dan soketnya "
         + "juga menerima teks yang sama. Lottie dikelola di sini dengan "
         + "UniqueId generik. Satuan jarak piksel apa adanya.",
@@ -457,12 +463,13 @@ public class Tools_Style extends AndroidNonvisibleComponent {
   // ================= latar: gradien =================
 
   @SimpleFunction(description = "SET: Latar gradien linear Target dari "
-      + "daftar warna int ARGB (minimal 2). Soket Orientation diisi "
-      + "helper OrientationLeftRight/dll atau teks yang sama "
-      + "(left_right/right_left/top_bottom/bottom_top/tl_br/tr_bl/bl_tr/"
-      + "br_tl); nilai lain = ErrorOccurred.")
+      + "daftar warna int ARGB (minimal 2). Soket Orientation sudah "
+      + "terisi helper merah GradientOrientation yang nempel di soket "
+      + "ini; teks yang sama (left_right/right_left/top_bottom/"
+      + "bottom_top/tl_br/tr_bl/bl_tr/br_tl) tetap diterima bila "
+      + "diketik langsung; nilai lain = ErrorOccurred.")
   public void SetGradient(AndroidViewComponent comp, Object colors,
-      String orientation) {
+      @Options(GradientOrientation.class) String orientation) {
     View v = viewOf(comp, "Gradient");
     if (v == null) {
       return;
@@ -470,7 +477,7 @@ public class Tools_Style extends AndroidNonvisibleComponent {
     GradientDrawable.Orientation ori = gradientOrientation(orientation);
     if (ori == null) {
       Shared.err(this, OP, 0, "Gradient: Orientation tidak dikenal "
-          + "(pakai OrientationLeftRight/dll)");
+          + "(pakai helper merah GradientOrientation di soket Orientation)");
       return;
     }
     ArrayList<Integer> list = new ArrayList<Integer>();
@@ -518,61 +525,13 @@ public class Tools_Style extends AndroidNonvisibleComponent {
     }
   }
 
-  @SimpleProperty(description = "Helper tetap soket Orientation pada "
-      + "SetGradient: kiri ke kanan.",
-      category = PropertyCategory.BEHAVIOR)
-  public String OrientationLeftRight() {
-    return "left_right";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Orientation pada "
-      + "SetGradient: kanan ke kiri.",
-      category = PropertyCategory.BEHAVIOR)
-  public String OrientationRightLeft() {
-    return "right_left";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Orientation pada "
-      + "SetGradient: atas ke bawah.",
-      category = PropertyCategory.BEHAVIOR)
-  public String OrientationTopBottom() {
-    return "top_bottom";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Orientation pada "
-      + "SetGradient: bawah ke atas.",
-      category = PropertyCategory.BEHAVIOR)
-  public String OrientationBottomTop() {
-    return "bottom_top";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Orientation pada "
-      + "SetGradient: kiri-atas ke kanan-bawah.",
-      category = PropertyCategory.BEHAVIOR)
-  public String OrientationTlBr() {
-    return "tl_br";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Orientation pada "
-      + "SetGradient: kanan-atas ke kiri-bawah.",
-      category = PropertyCategory.BEHAVIOR)
-  public String OrientationTrBl() {
-    return "tr_bl";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Orientation pada "
-      + "SetGradient: kiri-bawah ke kanan-atas.",
-      category = PropertyCategory.BEHAVIOR)
-  public String OrientationBlTr() {
-    return "bl_tr";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Orientation pada "
-      + "SetGradient: kanan-bawah ke kiri-atas.",
-      category = PropertyCategory.BEHAVIOR)
-  public String OrientationBrTl() {
-    return "br_tl";
-  }
 
   @SimpleFunction(description = "SET: Latar gradien radial Target "
       + "(warna tengah ke warna tepi, radius px).")
@@ -596,10 +555,12 @@ public class Tools_Style extends AndroidNonvisibleComponent {
   // ================= latar: bentuk/effects =================
 
   @SimpleFunction(description = "SET: Bentuk latar Target. Soket Shape "
-      + "diisi helper ShapeRectangle/ShapeOval/ShapeLine/ShapeRing atau "
-      + "teks yang sama; nilai lain = ErrorOccurred. Dipadukan dengan "
+      + "sudah terisi helper merah BackgroundShape yang nempel di "
+      + "soket ini; teks yang sama tetap diterima bila diketik "
+      + "langsung; nilai lain = ErrorOccurred. Dipadukan dengan "
       + "warna/border/radius.")
-  public void SetShape(AndroidViewComponent comp, String shape) {
+  public void SetShape(AndroidViewComponent comp,
+      @Options(BackgroundShape.class) String shape) {
     View v = viewOf(comp, "Shape");
     if (v == null) {
       return;
@@ -607,7 +568,7 @@ public class Tools_Style extends AndroidNonvisibleComponent {
     Integer s = shapeOf(shape);
     if (s == null) {
       Shared.err(this, OP, 0, "Shape: nilai tidak dikenal "
-          + "(pakai ShapeRectangle/ShapeOval/ShapeLine/ShapeRing)");
+          + "(pakai helper merah BackgroundShape di soket Shape)");
       return;
     }
     try {
@@ -619,33 +580,9 @@ public class Tools_Style extends AndroidNonvisibleComponent {
     }
   }
 
-  @SimpleProperty(description = "Helper tetap soket Shape pada "
-      + "SetShape: persegi.",
-      category = PropertyCategory.BEHAVIOR)
-  public String ShapeRectangle() {
-    return "rectangle";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Shape pada "
-      + "SetShape: oval/lingkaran.",
-      category = PropertyCategory.BEHAVIOR)
-  public String ShapeOval() {
-    return "oval";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Shape pada "
-      + "SetShape: garis.",
-      category = PropertyCategory.BEHAVIOR)
-  public String ShapeLine() {
-    return "line";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Shape pada "
-      + "SetShape: cincin.",
-      category = PropertyCategory.BEHAVIOR)
-  public String ShapeRing() {
-    return "ring";
-  }
 
   @SimpleFunction(description = "SET: Memotong Target menjadi lingkaran "
       + "penuh (clipToOutline oval mengikuti ukuran Target).")
@@ -731,10 +668,12 @@ public class Tools_Style extends AndroidNonvisibleComponent {
   // ================= visibilitas =================
 
   @SimpleFunction(description = "SET: Visibilitas Target. Soket "
-      + "Visibility diisi helper VisibilityVisible/VisibilityInvisible/"
-      + "VisibilityGone atau teks yang sama (visible/invisible/gone); "
-      + "nilai lain = ErrorOccurred.")
-  public void SetVisibility(AndroidViewComponent comp, String visibility) {
+      + "Visibility sudah terisi helper merah ComponentVisibility yang "
+      + "nempel di soket ini; teks yang sama (visible/invisible/gone) "
+      + "tetap diterima bila diketik langsung; nilai lain = "
+      + "ErrorOccurred.")
+  public void SetVisibility(AndroidViewComponent comp,
+      @Options(ComponentVisibility.class) String visibility) {
     View v = viewOf(comp, "Visibility");
     if (v == null) {
       return;
@@ -742,7 +681,7 @@ public class Tools_Style extends AndroidNonvisibleComponent {
     Integer vis = visibilityOf(visibility);
     if (vis == null) {
       Shared.err(this, OP, 0, "Visibility: nilai tidak dikenal "
-          + "(pakai VisibilityVisible/VisibilityInvisible/VisibilityGone)");
+          + "(pakai helper merah ComponentVisibility di soket Visibility)");
       return;
     }
     try {
@@ -752,26 +691,8 @@ public class Tools_Style extends AndroidNonvisibleComponent {
     }
   }
 
-  @SimpleProperty(description = "Helper tetap soket Visibility pada "
-      + "SetVisibility: tampak.",
-      category = PropertyCategory.BEHAVIOR)
-  public String VisibilityVisible() {
-    return "visible";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Visibility pada "
-      + "SetVisibility: tak terlihat, tetap menempati ruang.",
-      category = PropertyCategory.BEHAVIOR)
-  public String VisibilityInvisible() {
-    return "invisible";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Visibility pada "
-      + "SetVisibility: tak terlihat, tak menempati ruang.",
-      category = PropertyCategory.BEHAVIOR)
-  public String VisibilityGone() {
-    return "gone";
-  }
 
   @SimpleFunction(description = "GET: Visibilitas Target saat ini "
       + "sebagai teks token (visible/invisible/gone, sama dengan isi "
@@ -1052,10 +973,13 @@ public class Tools_Style extends AndroidNonvisibleComponent {
   }
 
   @SimpleFunction(description = "SET: Jenis huruf teks Target. Soket "
-      + "Typeface diisi helper TypefaceDefault/dll atau teks yang sama "
-      + "(default/default_bold/sans_serif/serif/monospace/cursive). "
-      + "Hanya komponen teks; selain itu ErrorOccurred.")
-  public void SetTextTypeface(AndroidViewComponent comp, String typeface) {
+      + "Typeface sudah terisi helper merah TextTypeface yang nempel "
+      + "di soket ini; teks yang sama (default/default_bold/"
+      + "sans_serif/serif/monospace/cursive) tetap diterima bila "
+      + "diketik langsung. Hanya komponen teks; selain itu "
+      + "ErrorOccurred.")
+  public void SetTextTypeface(AndroidViewComponent comp,
+      @Options(TextTypeface.class) String typeface) {
     TextView tv = textViewOf(comp, "TextTypeface");
     if (tv == null) {
       return;
@@ -1063,7 +987,7 @@ public class Tools_Style extends AndroidNonvisibleComponent {
     Typeface tf = typefaceOf(typeface);
     if (tf == null) {
       Shared.err(this, OP, 0, "TextTypeface: nilai tidak dikenal "
-          + "(pakai TypefaceDefault/dll)");
+          + "(pakai helper merah TextTypeface di soket Typeface)");
       return;
     }
     try {
@@ -1076,47 +1000,11 @@ public class Tools_Style extends AndroidNonvisibleComponent {
     }
   }
 
-  @SimpleProperty(description = "Helper tetap soket Typeface pada "
-      + "SetTextTypeface: default.",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypefaceDefault() {
-    return "default";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Typeface pada "
-      + "SetTextTypeface: default tebal.",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypefaceDefaultBold() {
-    return "default_bold";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Typeface pada "
-      + "SetTextTypeface: sans-serif.",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypefaceSansSerif() {
-    return "sans_serif";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Typeface pada "
-      + "SetTextTypeface: serif.",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypefaceSerif() {
-    return "serif";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Typeface pada "
-      + "SetTextTypeface: monospace.",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypefaceMonospace() {
-    return "monospace";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Typeface pada "
-      + "SetTextTypeface: cursive.",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypefaceCursive() {
-    return "cursive";
-  }
 
   @SimpleFunction(description = "GET: Nama preset jenis huruf yang "
       + "terakhir dipasang Style pada Target; kosong bila belum "
@@ -1294,11 +1182,12 @@ public class Tools_Style extends AndroidNonvisibleComponent {
 
   @SimpleFunction(description = "CALL: Animasi Target meluncur masuk "
       + "dari Direction selama DurationMillis ms, berakhir pada posisi "
-      + "semula. Soket Direction diisi helper SlideInFromLeft/dll atau "
-      + "teks yang sama (left/right/top/bottom); nilai lain = "
-      + "ErrorOccurred.")
+      + "semula. Soket Direction sudah terisi helper merah "
+      + "SlideDirection yang nempel di soket ini; teks yang sama "
+      + "(left/right/top/bottom) tetap diterima bila diketik "
+      + "langsung; nilai lain = ErrorOccurred.")
   public void AnimateSlideIn(AndroidViewComponent comp, int durationMs,
-      String direction) {
+      @Options(SlideDirection.class) String direction) {
     View v = viewOf(comp, "SlideIn");
     if (v == null) {
       return;
@@ -1323,39 +1212,15 @@ public class Tools_Style extends AndroidNonvisibleComponent {
           Animation.RELATIVE_TO_SELF, 0.0f);
     } else {
       Shared.err(this, OP, 0, "SlideIn: Direction harus "
-          + "left/right/top/bottom (pakai SlideInFromLeft/dll)");
+          + "left/right/top/bottom (pakai helper merah SlideDirection di soket Direction)");
       return;
     }
     play(comp, v, a, durationMs, "slidein", "slide");
   }
 
-  @SimpleProperty(description = "Helper tetap soket Direction pada "
-      + "AnimateSlideIn: dari kiri.",
-      category = PropertyCategory.BEHAVIOR)
-  public String SlideInFromLeft() {
-    return "left";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Direction pada "
-      + "AnimateSlideIn: dari kanan.",
-      category = PropertyCategory.BEHAVIOR)
-  public String SlideInFromRight() {
-    return "right";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Direction pada "
-      + "AnimateSlideIn: dari atas.",
-      category = PropertyCategory.BEHAVIOR)
-  public String SlideInFromTop() {
-    return "top";
-  }
 
-  @SimpleProperty(description = "Helper tetap soket Direction pada "
-      + "AnimateSlideIn: dari bawah.",
-      category = PropertyCategory.BEHAVIOR)
-  public String SlideInFromBottom() {
-    return "bottom";
-  }
 
   @SimpleFunction(description = "CALL: Animasi skala Target ke "
       + "ToXPercent/ToYPercent dari ukuran semula selama "

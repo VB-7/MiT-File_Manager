@@ -43,7 +43,7 @@ import java.util.List;
 import java.util.Map;
 
 @DesignerComponent(
-    version = 1,
+    version = 2,
     description = "Tools_File V2: file/folder teks, salin/pindah/hapus/rename "
         + "(satu pintu + batch dengan dialog duplikat), direktori, izin storage "
         + "1 pintu (SetStoragePermission + cek + GotPermission), picker/opener, "
@@ -2063,11 +2063,13 @@ public class Tools_File extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "Ukuran file, langsung terkonversi (sync, colok). "
-      + "unit = satuan eksplisit (B..YB, tanpa Auto). Hasil dibulatkan 2 desimal. "
+      + "unit = satuan eksplisit (B..YB, tanpa Auto) dari helper merah "
+      + "SizeUnit yang nempel di soket ini; teks satuan lain yang "
+      + "dikenal tetap diterima. Hasil dibulatkan 2 desimal. "
       + "-1 = tidak ada/gagal/unit tak dikenal. Folder = total isi rekursif "
       + "(folder besar bisa lambat).")
   public double GetFileSize(String path,
-      String unit) {
+      @Options(SizeUnit.class) String unit) {
     int ti = Shared.sizeUnitIndex(unit);
     if (ti < 0) {
       return -1;
@@ -2080,10 +2082,13 @@ public class Tools_File extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "CALL: ukuran file lewat event (untuk Auto). "
-      + "unit = satuan eksplisit atau teks \"Auto\" (= satuan terbesar yang pas). "
+      + "unit = satuan eksplisit dari helper merah SizeUnit yang nempel "
+      + "di soket ini, atau teks \"Auto\" (= satuan terbesar yang pas) "
+      + "bila diketik langsung. "
       + "Hasil lewat GotFileSize(success, path, fileName, size, unit, message). "
       + "size -1 = tidak ada/gagal/unit tak dikenal.")
-  public void RequestFileSize(final String path, final String unit) {
+  public void RequestFileSize(final String path,
+      @Options(SizeUnit.class) final String unit) {
     final Tools_File me = this;
     AsynchUtil.runAsynchronously(new Runnable() {
       public void run() {
@@ -2549,13 +2554,15 @@ public class Tools_File extends AndroidNonvisibleComponent
 
   @SimpleFunction(description = "Hash isi file (sidik jari konten ala ZArchiver): "
       + "dua file dgn hash SAMA = isi SAMA walau nama beda (foto (3).jpg vs "
-      + "foto (4).jpg). algorithm: colok Helper merah Type (dropdown MD5/SHA-1/ "
-      + "SHA-224/SHA-256/SHA-384/SHA-512), atau tulis manual dgn blok teks "
-      + "(cth sha256 — soketnya menerima keduanya). Bandingkan hasilnya dgn "
+      + "foto (4).jpg). algorithm: helper merah Type (MD5/SHA-1/SHA-224/"
+      + "SHA-256/SHA-384/SHA-512) sudah nempel di soket ini; tulis "
+      + "manual dgn blok teks (cth sha256) juga tetap diterima. "
+      + "Bandingkan hasilnya dgn "
       + "blok = di if. Path seperti IsFileOrDirectoryExists (asset "
       + "didukung). File tidak ada/algoritma salah/baca gagal = teks kosong "
       + "+ ErrorOccurred.")
-  public String GetFileHash(String path, String algorithm) {
+  public String GetFileHash(String path,
+      @Options(Type.class) String algorithm) {
     try {
       String algo = Shared.clean(algorithm).toUpperCase(java.util.Locale.US)
           .replace("-", "").replace(" ", "");
@@ -2629,7 +2636,8 @@ public class Tools_File extends AndroidNonvisibleComponent
   @SimpleFunction(description = "Kategori file dari nama/path: image, audio, "
       + "video, text, archive, document, apk, atau unknown (boleh alias Indonesia "
       + "seperti GetFilesByType). Berdasarkan ekstensi (tak peduli huruf besar). "
-      + "Bandingkan dengan blok TypeImage/dll. Olah string saja. Nama bisa dibohongi "
+      + "Bandingkan dengan teks token yang sama (mis. image). Olah string "
+      + "saja. Nama bisa dibohongi "
       + "(jpg padahal zip) — bila akurasi penting pakai DetectArchiveType "
       + "Tools_Compress.")
   public String GetFileType(String pathOrName) {
@@ -2637,16 +2645,18 @@ public class Tools_File extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "GET: Daftar file (path lengkap) yang kategorinya "
-      + "cocok. type = teks bebas (image/audio/video/text/archive/document/pdf/apk/unknown; boleh alias Indonesia: "
-      + "gambar/musik/video/teks/arsip/dokumen; pdf = khusus pdf saja, "
-      + "sub-tipe document; alias lama vidio tetap "
-      + "diterima) atau salah satu blok TypeImage/dll. recursive = sertakan isi "
+      + "cocok. Soket type sudah terisi helper merah FileCategory yang "
+      + "nempel di soket ini (image/audio/video/text/archive/document/"
+      + "pdf/apk/unknown); teks yang sama, alias Indonesia "
+      + "(gambar/musik/video/teks/arsip/dokumen; pdf = khusus pdf "
+      + "saja, sub-tipe document; alias lama vidio tetap diterima) "
+      + "tetap diterima bila diketik langsung. recursive = sertakan isi "
       + "subfolder. path seperti IsFileOrDirectoryExists. Pilih: nama bisa dibohongi "
       + "(jpg padahal zip) — bila akurasi penting pakai DetectArchiveType "
       + "Tools_Compress (baca isi); bila kecepatan penting pakai GetFileType "
       + "(baca nama).")
   public List<String> GetFilesByType(String folder,
-      String type, boolean recursive) {
+      @Options(FileCategory.class) String type, boolean recursive) {
     ArrayList<String> out = new ArrayList<String>();
     String cat = Shared.normCategory(type);
     if (cat.length() == 0) {
@@ -2701,10 +2711,12 @@ public class Tools_File extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "Daftar ekstensi (tanpa titik) yang masuk "
-      + "kategori type. Tipe tak dikenal = list kosong + error. "
-      + "Olah string saja.")
+      + "kategori type. Soket type sudah terisi helper merah "
+      + "FileCategory yang nempel di soket ini; teks kategori yang "
+      + "sama tetap diterima bila diketik langsung. Tipe tak "
+      + "dikenal = list kosong + error. Olah string saja.")
   public List<String> GetExtensionsForType(
-      String type) {
+      @Options(FileCategory.class) String type) {
     String cat = Shared.normCategory(type);
     if (cat.length() == 0) {
       Shared.err(this, "File", 0, "tipe tidak dikenal: "
@@ -2714,61 +2726,14 @@ public class Tools_File extends AndroidNonvisibleComponent
     return Shared.extensionsFor(cat);
   }
 
-  @SimpleProperty(description = "Pembanding read-only kategori: image.",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypeImage() {
-    return "image";
-  }
 
-  @SimpleProperty(description = "Pembanding read-only kategori: audio.",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypeAudio() {
-    return "audio";
-  }
 
-  @SimpleProperty(description = "Pembanding read-only kategori: video.",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypeVideo() {
-    return "video";
-  }
 
-  @SimpleProperty(description = "Pembanding read-only kategori: text.",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypeText() {
-    return "text";
-  }
 
-  @SimpleProperty(description = "Pembanding read-only kategori: archive.",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypeArchive() {
-    return "archive";
-  }
 
-  @SimpleProperty(description = "Pembanding read-only kategori: document "
-      + "(mencakup pdf).",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypeDocument() {
-    return "document";
-  }
 
-  @SimpleProperty(description = "Pembanding read-only sub-tipe: pdf saja "
-      + "(untuk GetFilesByType/GetExtensionsForType).",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypePdf() {
-    return "pdf";
-  }
 
-  @SimpleProperty(description = "Pembanding read-only kategori: apk.",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypeApk() {
-    return "apk";
-  }
 
-  @SimpleProperty(description = "Pembanding read-only kategori: unknown.",
-      category = PropertyCategory.BEHAVIOR)
-  public String TypeUnknown() {
-    return "unknown";
-  }
 
   // ================= GET PERMISSION =================
 
@@ -2934,10 +2899,13 @@ public class Tools_File extends AndroidNonvisibleComponent
 
   // ================= PICKER & BUKA =================
 
-  @SimpleFunction(description = "Buka pemilih file. mimeType contoh: image/* "
-      + "(kosong = semua). Hasil lewat AfterFilePicked (uri + path + nama "
-      + "file). Satu picker per saat.")
-  public void OpenFilePicker(String mimeType) {
+  @SimpleFunction(description = "Buka pemilih file. Soket mimeType sudah "
+      + "terisi helper merah PickMimeType yang nempel di soket ini "
+      + "(contoh nilai: image/*); pola mime bebas lain tetap "
+      + "diterima bila diketik langsung (kosong = semua). Hasil "
+      + "lewat AfterFilePicked (uri + path + nama file). Satu "
+      + "picker per saat.")
+  public void OpenFilePicker(@Options(PickMimeType.class) String mimeType) {
     if (!Shared.claimSlot("pick")) {
       Shared.err(this, "Pick", 0, "picker sudah dibuka");
       return;
@@ -2961,11 +2929,14 @@ public class Tools_File extends AndroidNonvisibleComponent
   }
 
   @SimpleFunction(description = "Buka pemilih multi-file (pilih beberapa "
-      + "sekaligus; tampilan multi tergantung aplikasi picker). mimeType "
-      + "contoh: audio/* (kosong = semua). Hasil lewat AfterMultiFilePicked "
-      + "(3 list sejajar: uri + path absolut + nama file). Satu picker "
-      + "per saat.")
-  public void OpenMultiFilePicker(String mimeType) {
+      + "sekaligus; tampilan multi tergantung aplikasi picker). "
+      + "Soket mimeType sudah terisi helper merah PickMimeType yang "
+      + "nempel di soket ini (contoh nilai: audio/*); pola mime "
+      + "bebas lain tetap diterima bila diketik langsung (kosong = "
+      + "semua). Hasil lewat AfterMultiFilePicked (3 list sejajar: "
+      + "uri + path absolut + nama file). Satu picker per saat.")
+  public void OpenMultiFilePicker(
+      @Options(PickMimeType.class) String mimeType) {
     if (!Shared.claimSlot("pick")) {
       Shared.err(this, "Pick", 0, "picker sudah dibuka");
       return;
