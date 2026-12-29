@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.provider.DocumentsContract;
 import android.util.Base64;
 
 import com.fv7.tools.helpers.FileCategory;
@@ -41,9 +42,10 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
 
 @DesignerComponent(
-    version = 2,
+    version = 3,
     description = "Tools_File V2: file/folder teks, salin/pindah/hapus/rename "
         + "(satu pintu + batch dengan dialog duplikat), direktori, izin storage "
         + "1 pintu (SetStoragePermission + cek + GotPermission), picker/opener, "
@@ -2060,6 +2062,96 @@ public class Tools_File extends AndroidNonvisibleComponent
     } catch (Exception e) {
       return "";
     }
+  }
+
+  @SimpleFunction(description = "GET: path file lokal -> content URI (content://) yang bisa langsung dipakai ke UploadFile Tools_Webview, PlayAudio, PlayVideoIn, CreateImage, dan sejenisnya. Input mengikuti aturan root/path Tools_File: \"/storage/emulated/0/Folder/a.jpg\", \"Storage/Emulated/0/Folder/a.jpg\" (prefiks root tanpa slash awal, case-insensitive), \"/sdcard/Folder/a.jpg\", \"file:///...\", atau \"/Folder/a.jpg\" (di-root ke /storage/emulated/0). Hasil berupa URI dokumen ExternalStorageProvider (kebalikan Shared.externalDocFile), diverifikasi bisa dibaca. File harus ada; gagal = \"\" + ErrorOccurred/LastError(\"File\").")
+  public String GetContentUriFromPath(String path) {
+    try {
+      File f = resolveContentUriFile(path);
+      if (f == null || !f.exists()) {
+        Shared.err(this, "File", 0, "file tidak ada: " + Shared.clean(path));
+        return "";
+      }
+      if (!f.isFile()) {
+        Shared.err(this, "File", 0, "bukan file: " + Shared.clean(path));
+        return "";
+      }
+      String abs = Shared.normalizePath(f.getAbsolutePath());
+      String prim = Shared.normalizePath(Shared.rootPath());
+      String vol;
+      String rel;
+      if (abs.length() > prim.length()
+          && abs.regionMatches(true, 0, prim, 0, prim.length())
+          && abs.charAt(prim.length()) == '/') {
+        vol = "primary";
+        rel = abs.substring(prim.length() + 1);
+      } else {
+        String rem = Shared.normalizePath(Shared.removableRoot(context));
+        if (rem.length() == 0 || abs.length() <= rem.length()
+            || !abs.regionMatches(true, 0, rem, 0, rem.length())
+            || abs.charAt(rem.length()) != '/') {
+          Shared.err(this, "File", 0,
+              "path di luar penyimpanan eksternal: " + abs);
+          return "";
+        }
+        String remNoSlash = Shared.stripLeadingSlash(rem);
+        int cut = remNoSlash.indexOf('/');
+        vol = cut > 0 ? remNoSlash.substring(0, cut) : "";
+        if (vol.length() == 0) {
+          Shared.err(this, "File", 0,
+              "volume kartu SD lepasan tidak dikenali: " + rem);
+          return "";
+        }
+        rel = abs.substring(rem.length() + 1);
+      }
+      String uri = DocumentsContract.buildDocumentUri(
+          "com.android.externalstorage.documents", vol + ":" + rel).toString();
+      if (!Shared.contentReadable(context, uri)) {
+        Shared.err(this, "File", 0,
+            "content URI tidak bisa dibaca: " + uri);
+        return "";
+      }
+      return uri;
+    } catch (Exception e) {
+      String m = e.getMessage();
+      Shared.err(this, "File", 0,
+          m == null ? "gagal buat content URI" : m);
+      return "";
+    }
+  }
+
+  private File resolveContentUriFile(String path) {
+    String p = Shared.normalizePath(path);
+    if (p.length() == 0 || Shared.isAssetPath(p) || Shared.isRemotePath(p)) {
+      return null;
+    }
+    if (p.regionMatches(true, 0, "file://", 0, 7)) {
+      p = "/" + Shared.stripLeadingSlash(p.substring(7));
+    }
+    String pNoSlash = Shared.stripLeadingSlash(p);
+    String lower = pNoSlash.toLowerCase(Locale.ROOT);
+    String[] aliases = {
+        Shared.stripLeadingSlash(Shared.rootPath()).toLowerCase(Locale.ROOT),
+        "storage/emulated/0",
+        "sdcard"
+    };
+    for (int i = 0; i < aliases.length; i = 1 + i) {
+      String a = aliases[i];
+      if (a.length() == 0) {
+        continue;
+      }
+      if (lower.equals(a)) {
+        return Shared.externalRoot();
+      }
+      if (lower.startsWith(a + "/")) {
+        return Shared.resolveRooted(Shared.rootPath()
+            + pNoSlash.substring(a.length()));
+      }
+    }
+    if (lower.startsWith("storage/") && !p.startsWith("/")) {
+      p = "/" + pNoSlash;
+    }
+    return Shared.resolveRooted(p);
   }
 
   @SimpleFunction(description = "Ukuran file, langsung terkonversi (sync, colok). "

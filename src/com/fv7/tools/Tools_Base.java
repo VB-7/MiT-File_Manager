@@ -30,12 +30,12 @@ import java.util.HashSet;
 import java.util.List;
 
 @DesignerComponent(
-    version = 2,
+    version = 3,
     description = "Tools_Base V2 (lembaran baru, semua tool mulai versi 1): fondasi "
         + "semua Tools - id acak murni (CreateUniqueId/CreateSuggestedUniqueId), "
         + "util Tag untuk id komponen luar (RegisterUniqueTagId, GetUniqueTagId, "
         + "GetSuggestedUniqueTagId, daftar/cek/hapus tag), util dasar (JSON "
-        + "GetJsonText/GetJsonValue; URI GetUriEncoded/GetUriDecoded; waktu "
+        + "JsonEncode/JsonDecode; URI GetUriEncoded/GetUriDecoded; waktu "
         + "GetFormattedTime/GetSystemTime/ConvertTime; ukuran ConvertBytes/ConvertFileSize; "
         + "GetMimeType), hub izin generik (RequestPermission(s), IsPermissionGranted, "
         + "GetGrantedPermissions, GetDeniedPermissions, event GotPermission), "
@@ -430,10 +430,10 @@ public class Tools_Base extends AndroidNonvisibleComponent {
 
   // ================= JSON =================
 
-  @SimpleFunction(description = "Encode list/dictionary/teks/angka/boolean jadi JSON.")
-  public String GetJsonText(Object value) {
+  @SimpleFunction(description = "Encode nilai built-in MIT (boolean, angka, teks, list, dictionary) jadi teks JSON. Padanan Web.JsonObjectEncode di MIT App Inventor. Gagal = \"\" + ErrorOccurred (cek LastError(\"Json\")).")
+  public String JsonEncode(Object value) {
     try {
-      return JsonUtil.getJsonRepresentation(value);
+      return JsonUtil.encodeJsonObject(value);
     } catch (Exception e) {
       String m = e.getMessage();
       Shared.err(this, "Json", 0, m == null ? "encode gagal" : m);
@@ -441,11 +441,11 @@ public class Tools_Base extends AndroidNonvisibleComponent {
     }
   }
 
-  @SimpleFunction(description = "Decode teks JSON jadi dictionary/list. Gagal = \"\" + error (cek LastError(\"Json\"); pola guard: if hasil = "
+  @SimpleFunction(description = "Decode teks JSON jadi nilai MIT: objek JSON menjadi dictionary (padanan Web.JsonTextDecodeWithDictionaries, bukan list-of-pairs Web.JsonTextDecode). Gagal = \"\" + error (cek LastError(\"Json\"); pola guard: if hasil = "
       + "\"\" berarti gagal).")
-  public Object GetJsonValue(String json) {
+  public Object JsonDecode(String json) {
     try {
-      return JsonUtil.getObjectFromJson(json == null ? "" : json);
+      return JsonUtil.getObjectFromJson(json == null ? "" : json, true);
     } catch (Exception e) {
       String m = e.getMessage();
       Shared.err(this, "Json", 0, m == null ? "decode gagal" : m);
@@ -609,13 +609,20 @@ public class Tools_Base extends AndroidNonvisibleComponent {
 
   @SimpleFunction(description = "Versi paket Tools (sama untuk semua Tools_* dalam satu .aix: wajib SAMA semua per rilis; beda = bug kemasan).")
   public int GetToolsVersion() {
-    return 3;
+    return 4;
   }
 
   @SimpleFunction(description = "BACA: catatan update paket Tools (dibaca lewat blok, "
       + "karena panel info extension tidak bisa diubah manual).")
   public String GetWhatsNew() {
-    return "V42 (paket V2 ke-3, 2026-12-18): BREAKING - semua pilihan tetap kini helper merah "
+    return "V43 (paket V2 ke-4, 2026-12-29): BREAKING - Tools_Base GetJsonText->JsonEncode, "
+        + "GetJsonValue->JsonDecode (blok lama merah, pasang ulang). Sistem JsonDecode "
+        + "kini menghasilkan dictionary MIT untuk objek JSON (JsonUtil.getObjectFromJson(json,true) "
+        + "= Web.JsonTextDecodeWithDictionaries; sebelumnya list-of-pairs), JsonEncode memakai "
+        + "JsonUtil.encodeJsonObject (= Web.JsonObjectEncode). Tools_File BARU: "
+        + "GetContentUriFromPath(path) mengubah path lokal menjadi content URI untuk "
+        + "UploadFile Tools_Webview dan sejenisnya. "
+        + "V42 (paket V2 ke-3, 2026-12-18): BREAKING - semua pilihan tetap kini helper merah "
         + "@Options yang sudah nempel di soket induknya di SEMUA tools; 63 blok helper "
         + "properti lama dihapus (Tools_Style Orientation*/Shape*/Visibility*/"
         + "Typeface*/SlideInFrom*; Tools_Sheet Gravity*/SlideFrom*Animation/"
